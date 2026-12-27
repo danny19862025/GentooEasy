@@ -1,0 +1,2577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gentoo Easy — Rust &amp; GTK4 Software Browser for Gentoo Linux</title>
+<meta name="description" content="Unofficial beginner-friendly Rust, GTK4 and libadwaita desktop app for searching, previewing, installing, updating and maintaining software on Gentoo Linux." />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='113 20 320 320' fill='none'%3E%3Cpath fill='%23b6b2ea' d='M138 105C148 75 184 41 224 29C255 19 277 29 302 43C347 70 391 108 413 141C422 154 423 161 415 175C391 209 332 256 272 288C236 308 196 319 171 314C149 310 134 296 132 278C128 255 147 233 173 209L213 174C185 161 151 145 140 128C134 120 135 113 138 105Z'/%3E%3Cpath fill='%23424959' d='M147 104C157 76 190 46 226 36C253 28 273 35 296 48C338 72 381 110 399 140C405 151 405 157 399 166C375 197 321 243 264 272C230 290 197 302 173 299C156 297 145 285 144 270C141 252 156 234 180 213L222 175C229 169 229 166 223 163C197 152 164 137 151 124C144 118 144 112 147 104Z'/%3E%3Ccircle cx='272' cy='112' r='22' fill='%23ffb85c'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+@property --angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+:root {
+  /* Machined carbon-slate neutral ramp (Kiln + Orrery synthesis, zero purple tint) */
+  --ink-0: #090a0d;
+  --ink-1: #111318;
+  --ink-2: #181b22;
+  --ink-3: #222630;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.15);
+
+  /* 3 calibrated ink roles */
+  --text: #f3f4f6;
+  --text-soft: #b8bec9;
+  --mute: #8a92a1;
+
+  /* Flame stops (6-digit hex required by procedural radialSprite) */
+  --flame-1: #ffd36b;
+  --flame-2: #ff9a2e;
+  --flame-3: #ff5a1f;
+  --flame-4: #c2260f;
+  --accent: #ffb85c;
+  --accent-deep: #d94b16;
+  --ok: #4ade80;
+  --sky: #7dd3fc;
+  --heat: 1;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --font-ui: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html { background: var(--ink-0); scroll-behavior: smooth; }
+body {
+  min-height: 100vh;
+  background: var(--ink-0);
+  color: var(--text);
+  font-family: var(--font-ui);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+button { font: inherit; }
+a { color: inherit; text-decoration: none; }
+
+/* Full-viewport shared ember canvas & supercharge flash */
+.embers {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 60;
+  pointer-events: none;
+}
+.scorch {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(60% 60% at 50% 45%, rgba(255, 120, 40, 0.32), rgba(255, 60, 10, 0.1) 50%, transparent 80%);
+}
+.scorch.go { animation: scorch 0.9s var(--ease-out); }
+@keyframes scorch {
+  20% { opacity: calc(0.5 * var(--heat)); }
+  100% { opacity: 0; }
+}
+
+/* ============================================================
+   PROCEDURAL FIRE BUTTON COMPONENT
+   ============================================================ */
+.fb {
+  --h: 58px;
+  --fs: 16px;
+  --charge: 0;
+  --wave-scale: 1.3;
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 0.42s var(--spring);
+}
+.fb.is-pressing { scale: 0.95; transition-duration: 0.12s; transition-timing-function: ease; }
+.fb:focus-visible { outline: none; }
+.fb:focus-visible .fb-body { outline: 2px solid var(--flame-2); outline-offset: 4px; }
+.fb[data-size="sm"] { --h: 44px; --fs: 14px; }
+.fb[data-size="md"] { --h: 56px; --fs: 16px; }
+.fb[data-size="lg"] { --h: 68px; --fs: 19px; }
+.fb[data-size="xl"] { --h: 88px; --fs: 23px; }
+
+.fb-body {
+  --fb-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.65),
+    0 18px 40px -14px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--h) * 0.2);
+  height: var(--h);
+  padding: 0 calc(var(--h) * 0.42) 0 calc(var(--h) * 0.12);
+  border-radius: inherit;
+  background: linear-gradient(180deg, #232732 0%, #12141a 100%);
+  box-shadow: var(--fb-shadow);
+  transition: translate 0.5s var(--ease-out), box-shadow 0.35s ease, background 0.35s ease;
+}
+.fb[aria-pressed="true"] .fb-body {
+  --fb-shadow:
+    inset 0 1px 0 rgba(255, 210, 160, 0.22),
+    inset 0 -2px 6px rgba(36, 10, 0, 0.65),
+    inset 0 0 24px rgba(255, 115, 36, 0.15),
+    0 18px 44px -14px rgba(255, 80, 20, 0.42),
+    0 0 0 1px rgba(255, 154, 72, 0.22);
+  background: linear-gradient(180deg, #2d201c 0%, #191314 100%);
+}
+.fb.is-shaking .fb-body { animation: shake 0.42s ease; }
+@keyframes shake {
+  25% { rotate: -3.5deg; }
+  50% { rotate: 3.5deg; }
+  75% { rotate: -1.8deg; }
+}
+.fb-socket {
+  position: relative;
+  flex-shrink: 0;
+  width: calc(var(--h) * 0.76);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ink-0);
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.88),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+  scale: calc(1 + var(--charge) * 0.12);
+}
+.fb-flame {
+  position: absolute;
+  left: -80%;
+  bottom: -20%;
+  width: 260%;
+  height: 440%;
+  pointer-events: none;
+}
+.fb-charge {
+  position: absolute;
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+  rotate: -90deg;
+  fill: none;
+  stroke: var(--flame-2);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--charge));
+  opacity: 0;
+  filter: drop-shadow(0 0 4px var(--flame-3));
+  transition: opacity 0.2s ease;
+}
+.fb.is-charging .fb-charge { opacity: 1; }
+.fb-label {
+  display: grid;
+  overflow: hidden;
+  padding: 0.12em 0;
+  white-space: nowrap;
+}
+.fb-label > span {
+  grid-area: 1 / 1;
+  transition: translate 0.52s var(--spring), opacity 0.32s ease;
+}
+.fb-label-on {
+  translate: 0 110%;
+  opacity: 0;
+  color: var(--flame-1);
+}
+.fb[aria-pressed="true"] .fb-label-off { translate: 0 -110%; opacity: 0; }
+.fb[aria-pressed="true"] .fb-label-on { translate: 0 0; opacity: 1; }
+
+.fb-glow {
+  position: absolute;
+  inset: -42% -16%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 120, 30, calc(0.45 * var(--heat))), transparent);
+  filter: blur(12px);
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+.fb[aria-pressed="true"] .fb-glow { opacity: 1; }
+
+.fb-ring {
+  position: absolute;
+  inset: -2px;
+  z-index: 2;
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--angle), transparent 0 36%, var(--flame-3) 50%, var(--flame-1) 58%, transparent 72%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease, translate 0.5s var(--ease-out);
+  animation: spin 3s linear infinite;
+}
+@keyframes spin { to { --angle: 360deg; } }
+.fb[aria-pressed="true"] .fb-ring { opacity: 1; }
+
+.fb-wave {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  border: 2px solid var(--flame-2);
+  opacity: 0;
+  pointer-events: none;
+}
+.fb-wave.go { animation: wave 0.85s var(--ease-out); }
+@keyframes wave {
+  from { opacity: 0.9; scale: 1; }
+  to { opacity: 0; scale: var(--wave-scale); }
+}
+
+.fb[data-variant="icon"] .fb-body { padding: calc(var(--h) * 0.12); }
+.fb[data-variant="icon"] .fb-label { display: none; }
+
+.fb[data-surface="light"] { color: #16181f; }
+.fb[data-surface="light"] .fb-body {
+  --fb-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -2px 5px rgba(20, 24, 34, 0.1),
+    0 14px 30px -12px rgba(10, 12, 18, 0.3),
+    0 0 0 1px rgba(20, 24, 34, 0.08);
+  background: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
+}
+.fb[data-surface="light"][aria-pressed="true"] .fb-body {
+  --fb-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -2px 5px rgba(160, 60, 10, 0.14),
+    0 16px 34px -12px rgba(255, 90, 20, 0.4),
+    0 0 0 1px rgba(217, 75, 22, 0.28);
+  background: linear-gradient(180deg, #fff9f2 0%, #ffead8 100%);
+}
+.fb[data-surface="light"] .fb-label-on { color: #b53008; }
+
+/* ============================================================
+   LAYOUT & NAVIGATION
+   ============================================================ */
+.wrap { width: min(1220px, 100% - 40px); margin: 0 auto; }
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(9, 10, 13, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: block;
+}
+.brand-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--mute);
+  padding-left: 10px;
+  border-left: 1px solid var(--line-2);
+}
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.topnav a {
+  color: var(--text-soft);
+  transition: color 0.18s var(--ease-out);
+}
+.topnav a:hover { color: var(--text); }
+.topnav a:focus-visible { outline: 2px solid var(--flame-2); outline-offset: 4px; border-radius: 4px; }
+.nav-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--ink-2);
+  border: 1px solid var(--line-2);
+  color: var(--text) !important;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+.nav-cta:hover {
+  background: var(--ink-3);
+  border-color: rgba(255, 184, 92, 0.45);
+}
+
+/* Typography hierarchy */
+.meta-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--mute);
+}
+.meta-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--flame-2);
+  flex-shrink: 0;
+}
+h1, h2 {
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
+}
+h1 em, h2 em {
+  font-style: italic;
+  font-weight: 500;
+  color: var(--accent);
+  padding-right: 0.08em;
+}
+
+/* ============================================================
+   HERO & INTERACTIVE PLAYGROUND STAGE
+   ============================================================ */
+.hero {
+  position: relative;
+  padding: 64px 0 44px;
+  overflow: hidden;
+}
+.hero-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 0.92fr 1.08fr;
+  gap: 48px;
+  align-items: center;
+}
+.hero-copy h1 {
+  margin: 18px 0 22px;
+  font-size: clamp(44px, 6.2vw, 76px);
+}
+.hero-copy > p {
+  max-width: 470px;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 26px 0 24px;
+}
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #140b03;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.18s var(--ease-out), transform 0.18s var(--ease-out);
+}
+.btn-primary:hover { background: var(--flame-1); transform: translateY(-1px); }
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: var(--ink-2);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+.btn-secondary:hover { background: var(--ink-3); border-color: rgba(255, 255, 255, 0.24); }
+.btn-primary:focus-visible, .btn-secondary:focus-visible { outline: 2px solid var(--flame-2); outline-offset: 2px; }
+
+.hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-soft);
+}
+.kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 26px;
+  align-items: end;
+  max-width: 470px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.stat-num {
+  display: block;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.stat-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.heat-meter { display: flex; flex-direction: column; gap: 9px; padding-bottom: 4px; }
+.heat-track {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--ink-2);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+.heat-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--flame-4), var(--flame-3), var(--flame-2), var(--flame-1));
+}
+
+/* Stage Card */
+.stage-card {
+  border-radius: 26px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  box-shadow: 0 36px 72px -28px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  min-height: 360px;
+  padding: 64px 24px 32px;
+  background: radial-gradient(62% 68% at 50% 46%, var(--ink-3) 0%, var(--ink-1) 58%, var(--ink-0) 100%);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.stage-blaze {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(48% 58% at 50% 48%, rgba(255, 95, 24, 0.2), transparent 72%);
+  opacity: 0;
+  transition: opacity 0.8s ease;
+  pointer-events: none;
+}
+.stage-blaze.on { opacity: 1; }
+
+.stage-top {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stage-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--mute);
+}
+.readout { display: flex; gap: 6px; flex-wrap: wrap; }
+.input-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--mute);
+  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+.input-chip b { font-weight: 600; color: var(--text-soft); }
+.input-chip.is-true {
+  color: var(--flame-1);
+  border-color: rgba(255, 154, 46, 0.35);
+  background: rgba(255, 120, 30, 0.08);
+}
+.input-chip.is-true b { color: var(--flame-1); }
+
+/* Compact live Portage command strip inside the stage */
+.stage-cmd {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 540px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(9, 10, 13, 0.85);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stage-cmd-text {
+  min-width: 0;
+  word-break: break-word;
+}
+.stage-cmd-prompt { color: var(--flame-2); margin-right: 6px; }
+.stage-cmd-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--ink-2);
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+
+/* Controls below stage */
+.controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 20px;
+  padding: 20px 22px 22px;
+}
+.control { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.control-full { grid-column: 1 / -1; }
+.control-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.control-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.control-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.seg {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 11px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+}
+.seg button {
+  flex: 1;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mute);
+  font: 500 12.5px var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.18s var(--ease-out), color 0.18s var(--ease-out);
+}
+.seg button:hover { color: var(--text-soft); }
+.seg button[aria-pressed="true"] {
+  background: var(--ink-3);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.seg button:focus-visible,
+.switch:focus-visible,
+.copy-btn:focus-visible,
+.range:focus-visible,
+.tab-btn:focus-visible {
+  outline: 2px solid var(--flame-2);
+  outline-offset: 2px;
+}
+
+.toggles { display: flex; gap: 16px; align-items: center; height: 100%; flex-wrap: wrap; }
+.switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--ink-0);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  cursor: pointer;
+  transition: background-color 0.22s ease;
+  flex-shrink: 0;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--mute);
+  transition: translate 0.32s var(--spring), background-color 0.22s ease;
+}
+.switch[aria-checked="true"] {
+  background: var(--accent-deep);
+  box-shadow: none;
+}
+.switch[aria-checked="true"]::after { translate: 18px 0; background: #ffffff; }
+
+.range {
+  --fill: 44%;
+  width: 100%;
+  height: 22px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 99px;
+}
+.range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--flame-3) var(--fill), var(--ink-0) var(--fill));
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.range::-moz-range-track {
+  height: 6px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--flame-3) var(--fill), var(--ink-0) var(--fill));
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 110, 30, 0.22), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+.range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 110, 30, 0.22), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* ============================================================
+   SECTIONS
+   ============================================================ */
+.section { padding: 104px 0 16px; scroll-margin-top: 84px; }
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 32px;
+  flex-wrap: wrap;
+  margin-bottom: 40px;
+}
+.section-head h2 {
+  margin-top: 12px;
+  font-size: clamp(34px, 4.6vw, 54px);
+}
+.section-head p {
+  max-width: 400px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+
+/* ============================================================
+   INTERACTIVE WORKFLOW CARDS (2x2)
+   ============================================================ */
+.variants {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.card-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  min-height: 276px;
+  padding: 28px 24px;
+  background: radial-gradient(75% 85% at 50% 48%, var(--ink-2), var(--ink-1));
+}
+.card-stage--row {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.card-stage--light {
+  background: radial-gradient(75% 85% at 50% 45%, #f9fafb, #e7eaf0);
+}
+.card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 18px 22px 20px;
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+}
+.card-meta h3 { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
+.card-meta p { margin-top: 4px; font-size: 14px; color: var(--mute); }
+.card-meta > code {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-soft);
+}
+
+/* Card 1: Search & Preview micro-panel */
+.pkg-panel {
+  width: 100%;
+  max-width: 400px;
+  border-radius: 16px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pkg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.pkg-atom { font-family: var(--font-mono); font-size: 12px; color: var(--text); }
+.pkg-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.pkg-tag--bin { color: var(--ok); border-color: rgba(74, 222, 128, 0.28); }
+.pkg-tag--src { color: var(--accent); border-color: rgba(255, 184, 92, 0.3); }
+.pkg-tag--flat { color: var(--sky); border-color: rgba(125, 211, 252, 0.28); }
+.pkg-preview-note {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--mute);
+  padding: 0 2px;
+  min-height: 16px;
+  transition: color 0.2s ease;
+}
+.pkg-preview-note.is-hot { color: var(--flame-1); }
+
+/* Card 2: Interactive USE flags + Icon sockets */
+.use-box {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.use-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.use-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+}
+.use-name { font-family: var(--font-mono); font-size: 12.5px; color: var(--text); }
+.use-desc { display: block; font-size: 11px; color: var(--mute); margin-top: 2px; }
+.use-line {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--flame-1);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+/* Card 4: 7-Step Safe @world Update Pipeline (adapted from streak widget) */
+.pipeline {
+  width: 390px;
+  max-width: 100%;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--ink-0);
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 40px -20px rgba(0, 0, 0, 0.8);
+}
+.pipeline-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.pipeline-top strong { font-size: 14.5px; font-weight: 600; }
+.pipeline-status {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.pipeline-status.is-hot { color: var(--flame-1); }
+.steps-7 {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.step-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--mute);
+}
+.step-node i {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.65);
+  transition: scale 0.45s var(--spring), background 0.3s ease;
+}
+.step-node.is-lit i {
+  background: radial-gradient(circle at 50% 65%, var(--flame-1), var(--flame-2) 42%, var(--flame-3) 78%);
+  box-shadow: 0 0 12px rgba(255, 110, 30, 0.5), inset 0 -2px 3px rgba(120, 20, 0, 0.45);
+}
+.step-node.is-last i { outline: 1px dashed var(--line-2); outline-offset: 3px; }
+.step-node.is-last.is-lit i { outline-color: transparent; scale: 1.12; }
+.pipeline .fb { width: 100%; }
+.pipeline .fb-body { width: 100%; justify-content: center; }
+
+/* ============================================================
+   SAFETY & ARCHITECTURE (3-COLUMN)
+   ============================================================ */
+.anatomy {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+.anat {
+  padding: 26px;
+  border-radius: 22px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+}
+.anat-num {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--flame-1);
+}
+.anat h3 {
+  margin-bottom: 10px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.anat p {
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--text-soft);
+}
+.anat code, .api code, .card-meta p code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--flame-1);
+}
+
+/* ============================================================
+   INSTALL & REFERENCE (SPLIT)
+   ============================================================ */
+.usage {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 20px;
+  align-items: start;
+}
+.code-card {
+  border-radius: 22px;
+  background: #0b0d11;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  min-width: 0;
+}
+.code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-1);
+}
+.code-tabs { display: flex; gap: 4px; }
+.tab-btn {
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mute);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+.tab-btn:hover { color: var(--text-soft); }
+.tab-btn[aria-selected="true"] {
+  background: var(--ink-3);
+  color: var(--text);
+}
+.copy-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--ink-2);
+  color: var(--text);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+.copy-btn:hover { border-color: rgba(255, 184, 92, 0.5); }
+.copy-btn.is-done { border-color: rgba(255, 184, 92, 0.55); color: var(--flame-1); }
+
+.code-card pre {
+  position: relative;
+  margin: 0;
+  padding: 20px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.78;
+  color: var(--text-soft);
+}
+.tok-cmd { color: var(--flame-2); }
+.tok-flag { color: var(--sky); }
+.tok-str { color: var(--flame-1); }
+.tok-com { color: #677080; }
+.tok-pkg { color: #d8dee9; }
+
+.code-card .ln {
+  display: inline-block;
+  min-width: 1px;
+  clip-path: inset(-2px 100% -2px 0);
+  border-radius: 4px;
+  transition: clip-path 0.15s linear, background 0.45s ease;
+}
+.code-card .ln.typed { clip-path: inset(-2px 0 -2px 0); }
+.code-card .ln.flash {
+  background: rgba(255, 120, 30, 0.18);
+  transition: clip-path 0.15s linear, background 0s;
+}
+.code-caret {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 7px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--flame-2);
+  opacity: 0;
+  animation: blink 0.9s steps(1) infinite;
+  pointer-events: none;
+}
+.code-caret.on { opacity: 1; }
+@keyframes blink { 50% { visibility: hidden; } }
+
+.code-note {
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--mute);
+  background: rgba(255, 255, 255, 0.015);
+}
+.code-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
+.api { display: flex; flex-direction: column; gap: 14px; }
+.api-group {
+  padding: 20px 22px;
+  border-radius: 20px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+}
+.api-group h3 {
+  margin-bottom: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.api-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  opacity: 0.18;
+  translate: 10px 0;
+  transition: opacity 0.4s var(--ease-out), translate 0.4s var(--ease-out);
+}
+.api-row:first-of-type { border-top: 0; }
+.api-row span { color: var(--text-soft); text-align: right; }
+.api.in .api-row { opacity: 1; translate: 0 0; }
+
+/* Early-version honesty callout */
+.notice {
+  margin-top: 24px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--ink-1);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--flame-2);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+.notice strong { color: var(--text); font-weight: 600; }
+.notice a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Finale CTA */
+.cta {
+  position: relative;
+  margin-top: 88px;
+  padding: 72px 28px;
+  border-radius: 30px;
+  text-align: center;
+  background: radial-gradient(60% 90% at 50% 100%, rgba(255, 95, 24, 0.2), transparent 70%), var(--ink-1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.cta h2 { font-size: clamp(36px, 5.2vw, 60px); margin: 14px 0 16px; }
+.cta p {
+  max-width: 500px;
+  margin: 0 auto 30px;
+  font-size: 16.5px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+.cta-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 28px;
+  font-size: 13.5px;
+  font-family: var(--font-mono);
+  color: var(--mute);
+}
+.cta-links a { transition: color 0.18s ease; }
+.cta-links a:hover { color: var(--flame-1); }
+
+/* Footer */
+.footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 36px 0 48px;
+  font-size: 12.5px;
+  color: var(--mute);
+  border-top: 1px solid var(--line);
+  margin-top: 48px;
+}
+.footer a { color: var(--text-soft); text-decoration: underline; text-underline-offset: 3px; }
+.footer a:hover { color: var(--flame-1); }
+
+/* Entrances */
+.intro {
+  animation: intro 0.72s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 90ms + 60ms);
+}
+@keyframes intro { from { opacity: 0; translate: 0 20px; } }
+.reveal {
+  opacity: 0;
+  translate: 0 22px;
+  transition: opacity 0.72s var(--ease-out), translate 0.72s var(--ease-out);
+}
+.reveal.in { opacity: 1; translate: 0 0; }
+
+/* Live-code decoding headings */
+.ch[data-s="g"], .ch[data-c] { position: relative; }
+.ch[data-s="h"], .ch[data-s="g"] { visibility: hidden; }
+.ch[data-s="g"]::after {
+  content: attr(data-g);
+  visibility: visible;
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--flame-1);
+}
+.ch[data-s="m"] { color: var(--mute); }
+.ch[data-s="i"] { background: var(--flame-2); color: var(--ink-0); }
+.ch[data-c]::before {
+  content: "";
+  visibility: visible;
+  position: absolute;
+  top: 0.08em;
+  bottom: 0.04em;
+  width: 0.42em;
+  background: var(--flame-2);
+}
+.ch[data-c="1"]::before { left: 0; }
+.ch[data-c="e"]::before { left: 100%; margin-left: 0.06em; }
+h1 em[data-m], h2 em[data-m] { opacity: 0.45; }
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width: 1024px) {
+  .hero-grid { grid-template-columns: 1fr; gap: 36px; }
+  .usage { grid-template-columns: 1fr; }
+  .anatomy { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .wrap { width: min(1220px, 100% - 28px); }
+  .brand-meta, .topnav a:not(.nav-cta) { display: none; }
+  .variants { grid-template-columns: 1fr; }
+  .controls { grid-template-columns: 1fr; }
+  .control-full { grid-column: auto; }
+  .stats { grid-template-columns: auto auto; }
+  .heat-meter { grid-column: 1 / -1; }
+  .section { padding-top: 72px; }
+  .card-meta { flex-direction: column; gap: 8px; }
+  .use-grid { grid-template-columns: 1fr; }
+  .cta { padding: 54px 18px; }
+  .stage { padding: 68px 16px 24px; min-height: 320px; }
+  .fb[data-size="xl"] { --h: 72px; --fs: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .reveal, .api-row { opacity: 1; translate: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar" data-section="nav">
+  <div class="wrap">
+    <a class="brand" href="#playground" aria-label="Gentoo Easy home">
+      <!-- Real redrawn Gentoo Easy vector logo from assets/gentooeasy.svg -->
+      <svg class="brand-logo" xmlns="http://www.w3.org/2000/svg" viewBox="113 20 320 320" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="ge-depth" x1="143" y1="132" x2="405" y2="308" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#414858"/><stop offset=".55" stop-color="#424959"/><stop offset="1" stop-color="#363e4f"/>
+          </linearGradient>
+          <linearGradient id="ge-rim" x1="139" y1="255" x2="389" y2="113" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#94c7ee"/><stop offset=".38" stop-color="#b6b2ea"/><stop offset=".72" stop-color="#c3a4e9"/><stop offset="1" stop-color="#d89be2"/>
+          </linearGradient>
+          <linearGradient id="ge-face" x1="187" y1="46" x2="347" y2="285" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#444b5b"/><stop offset="1" stop-color="#424959"/>
+          </linearGradient>
+          <linearGradient id="ge-inner" x1="239" y1="85" x2="298" y2="139" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#bda6f1"/><stop offset="1" stop-color="#b9a6f2"/>
+          </linearGradient>
+          <mask id="ge-open" maskUnits="userSpaceOnUse" x="0" y="0" width="551" height="362">
+            <path fill="white" d="M0 0H551V362H0Z"/>
+            <path fill="black" d="M255 125C263 121 278 124 286 132C276 135 261 131 255 125Z"/>
+          </mask>
+        </defs>
+        <g mask="url(#ge-open)">
+          <path fill="url(#ge-depth)" d="M133 114C137 80 180 36 226 27C254 20 274 25 300 40C343 65 390 104 415 139C425 153 430 173 420 192C400 229 329 281 269 313C233 332 194 345 166 334C144 326 127 307 126 285C123 256 146 230 173 207L199 184C173 172 143 158 135 139C132 132 131 123 133 114Z"/>
+          <path fill="url(#ge-rim)" stroke="#53596d" stroke-width="1" stroke-linejoin="round" d="M138 105C148 75 184 41 224 29C255 19 277 29 302 43C347 70 391 108 413 141C422 154 423 161 415 175C391 209 332 256 272 288C236 308 196 319 171 314C149 310 134 296 132 278C128 255 147 233 173 209L213 174C185 161 151 145 140 128C134 120 135 113 138 105Z"/>
+          <path fill="url(#ge-face)" d="M147 104C157 76 190 46 226 36C253 28 273 35 296 48C338 72 381 110 399 140C405 151 405 157 399 166C375 197 321 243 264 272C230 290 197 302 173 299C156 297 145 285 144 270C141 252 156 234 180 213L222 175C229 169 229 166 223 163C197 152 164 137 151 124C144 118 144 112 147 104Z"/>
+          <path fill="url(#ge-inner)" d="M238 96C243 80 254 77 269 81C286 85 302 97 309 110C316 124 305 137 289 141C274 145 253 137 241 125C233 117 235 106 238 96Z"/>
+          <path fill="#424959" d="M254 104C259 94 272 98 282 103C292 109 298 117 295 123C293 127 290 130 286 132C278 124 263 121 255 125C250 119 251 111 254 104Z"/>
+        </g>
+      </svg>
+      <span>Gentoo Easy</span>
+      <span class="brand-meta">v0.1.0 · Rust / GTK4</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="#playground">Playground</a>
+      <a href="#workflows">Workflows</a>
+      <a href="#safety">Safety</a>
+      <a href="#install">Install</a>
+      <a class="nav-cta" href="https://github.com/danny19862025/GentooEasy" target="_blank" rel="noopener noreferrer">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <!-- ============ HERO / PORTAGE FIRE PLAYGROUND ============ -->
+  <section class="hero" id="playground" data-section="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="meta-line intro" style="--i: 0"><span class="meta-dot" aria-hidden="true"></span>Unofficial Gentoo Linux app · Rust, GTK4 &amp; libadwaita</span>
+        <h1 class="intro live-head" style="--i: 1">Portage that <em>shows</em> its work.</h1>
+        <p class="intro" style="--i: 2">Find, preview, install and maintain software across Gentoo repositories, overlays, Flatpak and GitHub releases — with plain USE flag switches, automatic <code>/etc/portage</code> backups, and zero root GUI.</p>
+        <div class="hero-actions intro" style="--i: 3">
+          <a class="btn-primary" href="#install">Install on Gentoo</a>
+          <a class="btn-secondary" href="https://github.com/danny19862025/GentooEasy/releases" target="_blank" rel="noopener noreferrer">Download .tar.gz</a>
+        </div>
+        <div class="hints intro" style="--i: 3">
+          <span class="hint">Tap flame to preview</span>
+          <span class="hint">Hold 900ms for @world burst</span>
+          <span class="hint"><span class="kbd">Space</span> <span class="kbd">Enter</span> work too</span>
+        </div>
+        <div class="stats intro" style="--i: 4">
+          <div><span class="stat-num" id="ignitions">0</span><span class="stat-label">Dry runs</span></div>
+          <div><span class="stat-num" id="supers">0</span><span class="stat-label">@world bursts</span></div>
+          <div class="heat-meter">
+            <span class="stat-label">Build heat <span id="heat-val">0%</span></span>
+            <div class="heat-track"><div class="heat-fill" id="heat-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-card intro" style="--i: 5" data-component="portage-fire-playground">
+        <div class="stage">
+          <div class="stage-blaze" id="stage-blaze" aria-hidden="true"></div>
+          <div class="stage-top">
+            <span class="stage-label">EMERGE STAGE</span>
+            <div class="readout" aria-hidden="true">
+              <span class="input-chip" id="chip-on">ACTIVE <b>false</b></span>
+              <span class="input-chip" id="chip-hover">HOVER <b>false</b></span>
+            </div>
+          </div>
+
+          <button class="fb" id="hero-fb" type="button" data-size="xl" data-off="Preview install" data-on="Plan approved"></button>
+
+          <div class="stage-cmd" aria-live="polite">
+            <span class="stage-cmd-text"><span class="stage-cmd-prompt">$</span><span id="stage-cmd-out">emerge --pretend --getbinpkg media-video/obs-studio</span></span>
+            <span class="stage-cmd-badge" id="stage-cmd-badge">Ready-made</span>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="control">
+            <span class="control-label" id="lbl-mode">Workflow</span>
+            <div class="seg" data-control="mode" role="group" aria-labelledby="lbl-mode">
+              <button type="button" data-value="install" aria-pressed="true">Install</button>
+              <button type="button" data-value="update" aria-pressed="false">Update</button>
+              <button type="button" data-value="clean" aria-pressed="false">Clean</button>
+              <button type="button" data-value="gaming" aria-pressed="false">Gaming</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-label" id="lbl-source">Package source</span>
+            <div class="seg" data-control="source" role="group" aria-labelledby="lbl-source">
+              <button type="button" data-value="binhost" aria-pressed="true">Binhost</button>
+              <button type="button" data-value="source" aria-pressed="false">Source</button>
+              <button type="button" data-value="flathub" aria-pressed="false">Flathub</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-label" id="lbl-surface">Surface</span>
+            <div class="seg" data-control="surface" role="group" aria-labelledby="lbl-surface">
+              <button type="button" data-value="dark" aria-pressed="true">Dark</button>
+              <button type="button" data-value="light" aria-pressed="false">Light</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-label">Effects</span>
+            <div class="toggles">
+              <label class="switch-row"><button type="button" class="switch" role="switch" aria-checked="true" id="sw-embers"></button>Embers</label>
+              <label class="switch-row"><button type="button" class="switch" role="switch" aria-checked="false" id="sw-sound"></button>Sound</label>
+            </div>
+          </div>
+          <div class="control control-full">
+            <div class="control-head">
+              <label class="control-label" for="heat-range">Compile flame intensity</label>
+              <span class="control-val" id="jobs-val">-j8 · 1.00x</span>
+            </div>
+            <input class="range" id="heat-range" type="range" min="0.2" max="2" step="0.01" value="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ WORKFLOWS (INTERACTIVE 2x2) ============ -->
+  <section class="section" id="workflows" data-section="workflows">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="meta-line"><span class="meta-dot" aria-hidden="true"></span>Core workflows</span>
+          <h2 class="live-head">One interface, <em>every</em> source.</h2>
+        </div>
+        <p>Search Gentoo repositories, overlays, Flatpak and GitHub together. Every action previews changes first and waits for your approval.</p>
+      </div>
+
+      <div class="variants">
+        <!-- Card 1: Unified Search & Dry-run -->
+        <article class="card reveal">
+          <div class="card-stage">
+            <div class="pkg-panel">
+              <div class="pkg-row">
+                <span class="pkg-atom">media-video/obs-studio</span>
+                <span class="pkg-tag pkg-tag--bin">Ready-made</span>
+              </div>
+              <div class="pkg-row">
+                <span class="pkg-atom">dev-lang/rust-bin</span>
+                <span class="pkg-tag pkg-tag--src">Prebuilt app</span>
+              </div>
+              <div class="pkg-row">
+                <span class="pkg-atom">com.valvesoftware.Steam</span>
+                <span class="pkg-tag pkg-tag--flat">Flathub</span>
+              </div>
+              <div class="pkg-preview-note" id="pkg-preview-note">Tap to run emerge --pretend before touching /etc/portage.</div>
+            </div>
+            <button class="fb" id="search-fb" type="button" data-size="md" data-off="Preview changes" data-on="3 packages verified"></button>
+          </div>
+          <div class="card-meta">
+            <div>
+              <h3>Unified search &amp; preview</h3>
+              <p>Shows whether a package is ready-made, prebuilt, compiled locally, testing, or masked before you install.</p>
+            </div>
+            <code>emerge --pretend</code>
+          </div>
+        </article>
+
+        <!-- Card 2: Interactive USE flags with icon fire buttons -->
+        <article class="card reveal">
+          <div class="card-stage">
+            <div class="use-box">
+              <div class="use-grid">
+                <div class="use-item">
+                  <div>
+                    <span class="use-name">wayland</span>
+                    <span class="use-desc">Native Wayland backend</span>
+                  </div>
+                  <button class="fb use-fb" type="button" data-variant="icon" data-size="sm" data-flag="wayland" aria-label="Toggle wayland USE flag" aria-pressed="true"></button>
+                </div>
+                <div class="use-item">
+                  <div>
+                    <span class="use-name">pipewire</span>
+                    <span class="use-desc">Modern audio routing</span>
+                  </div>
+                  <button class="fb use-fb" type="button" data-variant="icon" data-size="sm" data-flag="pipewire" aria-label="Toggle pipewire USE flag" aria-pressed="true"></button>
+                </div>
+                <div class="use-item">
+                  <div>
+                    <span class="use-name">vulkan</span>
+                    <span class="use-desc">GPU compute &amp; rendering</span>
+                  </div>
+                  <button class="fb use-fb" type="button" data-variant="icon" data-size="sm" data-flag="vulkan" aria-label="Toggle vulkan USE flag" aria-pressed="false"></button>
+                </div>
+                <div class="use-item">
+                  <div>
+                    <span class="use-name">lto</span>
+                    <span class="use-desc">Link-time optimisation</span>
+                  </div>
+                  <button class="fb use-fb" type="button" data-variant="icon" data-size="sm" data-flag="lto" aria-label="Toggle lto USE flag" aria-pressed="false"></button>
+                </div>
+              </div>
+              <div class="use-line" id="use-preview">media-video/obs-studio wayland pipewire -vulkan -lto</div>
+            </div>
+          </div>
+          <div class="card-meta">
+            <div>
+              <h3>Plain-English USE flags</h3>
+              <p>Flip optional features with switches, keep profile-locked flags clear, and write cleanly to <code>zz-gentoo-easy</code>.</p>
+            </div>
+            <code>package.use</code>
+          </div>
+        </article>
+
+        <!-- Card 3: Light surface GTK4 / libadwaita -->
+        <article class="card reveal">
+          <div class="card-stage card-stage--row card-stage--light">
+            <button class="fb" type="button" data-surface="light" data-size="md" data-off="Setup Gentoo Easy" data-on="GURU &amp; Flathub ready"></button>
+            <button class="fb" type="button" data-surface="light" data-size="sm" data-off="Gaming stack" data-on="Vulkan + MangoHud" aria-pressed="true"></button>
+          </div>
+          <div class="card-meta">
+            <div>
+              <h3>Native GTK4 &amp; libadwaita</h3>
+              <p>Built in Rust with <code>gtk4</code> and <code>libadwaita</code> for first-class light and dark Linux desktops.</p>
+            </div>
+            <code>gtk4 · adw</code>
+          </div>
+        </article>
+
+        <!-- Card 4: 7-step Safe @world Update Pipeline -->
+        <article class="card reveal">
+          <div class="card-stage">
+            <div class="pipeline">
+              <div class="pipeline-top">
+                <strong>Guided @world update</strong>
+                <span class="pipeline-status" id="pipe-status">6 of 7 checks ready</span>
+              </div>
+              <div class="steps-7" aria-hidden="true">
+                <span class="step-node is-lit"><i></i>Snap</span>
+                <span class="step-node is-lit"><i></i>Sync</span>
+                <span class="step-node is-lit"><i></i>News</span>
+                <span class="step-node is-lit"><i></i>Plan</span>
+                <span class="step-node is-lit"><i></i>World</span>
+                <span class="step-node is-lit"><i></i>Libs</span>
+                <span class="step-node is-last" id="step-conf"><i></i>Conf</span>
+              </div>
+              <button class="fb" id="pipe-fb" type="button" data-size="md" data-off="Review dispatch-conf" data-on="All 7 steps complete"></button>
+            </div>
+          </div>
+          <div class="card-meta">
+            <div>
+              <h3>7-step update pipeline</h3>
+              <p>Snapshot, <code>emaint sync</code>, unread news, preview, <code>@world</code>, <code>@preserved-rebuild</code>, and <code>dispatch-conf</code>.</p>
+            </div>
+            <code>emerge @world</code>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SAFETY & ARCHITECTURE ============ -->
+  <section class="section" id="safety" data-section="safety">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="meta-line"><span class="meta-dot" aria-hidden="true"></span>Safety model</span>
+          <h2 class="live-head">Built for <em>transparent</em> changes.</h2>
+        </div>
+        <p>Gentoo Easy keeps your existing Portage layout intact and never hides what runs on your machine.</p>
+      </div>
+
+      <div class="anatomy">
+        <article class="anat reveal">
+          <div class="anat-num">01</div>
+          <h3>Never runs as root</h3>
+          <p>The desktop app runs strictly as your normal user. Package operations open in your preferred terminal (Ghostty, foot, Alacritty, WezTerm, Konsole, Kitty, GNOME Terminal, Xfce Terminal, or xterm) or use polkit, and always ask first.</p>
+        </article>
+        <article class="anat reveal">
+          <div class="anat-num">02</div>
+          <h3>Reversible <code>/etc/portage</code></h3>
+          <p>Every change backs up <code>/etc/portage</code> to <code>/var/backups/gentoo-easy</code> first. New rules go into <code>zz-gentoo-easy</code> files — or marked <code># BEGIN Gentoo Easy</code> blocks in single-file setups — leaving your own lines untouched.</p>
+        </article>
+        <article class="anat reveal">
+          <div class="anat-num">03</div>
+          <h3>Verified extras &amp; workbench</h3>
+          <p>Includes SHA-256/SHA-512 checked GitHub release installs with ELF validation, Gaming and Developer checklists, Fastfetch designer, Timeshift/Snapper/Restic backups, and OpenRC + systemd system tools.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ INSTALL & SPECS ============ -->
+  <section class="section" id="install" data-section="install">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="meta-line"><span class="meta-dot" aria-hidden="true"></span>Installation</span>
+          <h2 class="live-head">Install in <em>three</em> commands.</h2>
+        </div>
+        <p>Run the prebuilt 64-bit release, compile locally with Cargo, or add the live <code>gentoo-easy-9999.ebuild</code> to a local overlay.</p>
+      </div>
+
+      <div class="usage">
+        <div class="code-card reveal" id="code-card">
+          <div class="code-head">
+            <div class="code-tabs" role="tablist" aria-label="Install method">
+              <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="prebuilt">Prebuilt .tar.gz</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="source">Build from source</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="remove">Remove</button>
+            </div>
+            <button type="button" class="copy-btn" id="copy-code">Copy</button>
+          </div>
+          <pre><code id="code"></code></pre>
+          <div class="code-note">
+            Then open <strong>Gentoo Easy</strong> from your app menu and click <strong>Setup Gentoo Easy</strong> (offers helper tools, GURU overlay and Flathub; each step asks first). Also available as a <a href="https://github.com/danny19862025/GentooEasy/blob/main/packaging/overlay/app-portage/gentoo-easy/gentoo-easy-9999.ebuild" target="_blank" rel="noopener noreferrer">live 9999 ebuild</a>.
+          </div>
+        </div>
+
+        <div class="api reveal">
+          <div class="api-group">
+            <h3>System requirements</h3>
+            <div class="api-row"><code>Desktop</code><span>GTK 4.10+ &amp; libadwaita 1.2+</span></div>
+            <div class="api-row"><code>Architecture</code><span>64-bit Intel or AMD (x86_64)</span></div>
+            <div class="api-row"><code>Init systems</code><span>OpenRC and systemd</span></div>
+            <div class="api-row"><code>Runtime</code><span>Python 3, sudo, polkit, curl</span></div>
+            <div class="api-row"><code>Terminals</code><span>Ghostty, foot, Alacritty, Kitty + 5 more</span></div>
+          </div>
+
+          <div class="api-group">
+            <h3>Included toolkits</h3>
+            <div class="api-row"><code>Gaming</code><span>Steam, Heroic, Lutris, Gamescope, Vulkan</span></div>
+            <div class="api-row"><code>Developer</code><span>Rust, VS Code, Codex, tool presets</span></div>
+            <div class="api-row"><code>GitHub Releases</code><span>AppImage, ELF &amp; archive SHA-256 checks</span></div>
+            <div class="api-row"><code>Workbench</code><span>Health, Disk, Network, Laptop, Rescue</span></div>
+            <div class="api-row"><code>Backups</code><span>Timeshift, Snapper, Restic &amp; presets</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="notice reveal" role="note">
+        <strong>Early-version status:</strong> Searching and install previews have been tested on a real Gentoo system. Real installs, updates, removals and changes to <code>/etc/portage</code> are still being tested — try Gentoo Easy in a virtual machine or test computer first, read every preview before approving, and <a href="https://github.com/danny19862025/GentooEasy/issues" target="_blank" rel="noopener noreferrer">report issues on GitHub</a>.
+      </div>
+
+      <!-- ============ FINALE CTA ============ -->
+      <div class="cta reveal" data-section="cta">
+        <span class="meta-line" style="justify-content:center"><span class="meta-dot" aria-hidden="true"></span>Open source · MIT License</span>
+        <h2 class="live-head">Try it on your <em>next</em> Gentoo box.</h2>
+        <p>Hold the flame button until the ring closes to test a full supercharge, or jump straight to the repository and guides.</p>
+        <button class="fb" id="cta-fb" type="button" data-size="lg" data-off="Hold to launch" data-on="Ready to emerge"></button>
+        <div class="cta-links">
+          <a href="https://github.com/danny19862025/GentooEasy" target="_blank" rel="noopener noreferrer">Repository</a>
+          <a href="https://github.com/danny19862025/GentooEasy/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/danny19862025/GentooEasy/tree/main/docs" target="_blank" rel="noopener noreferrer">Guides</a>
+          <a href="https://github.com/danny19862025/GentooEasy/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        </div>
+      </div>
+
+      <footer class="footer" data-section="footer">
+        <span>Unofficial app — not made or endorsed by the Gentoo Foundation. Gentoo is a trademark of the Gentoo Foundation, Inc.</span>
+        <span>MIT License · <a href="https://github.com/danny19862025/GentooEasy" target="_blank" rel="noopener noreferrer">danny19862025/GentooEasy</a></span>
+      </footer>
+    </div>
+  </section>
+</main>
+
+<div class="scorch" id="scorch" aria-hidden="true"></div>
+<canvas class="embers" id="embers" aria-hidden="true"></canvas>
+
+<script>
+(() => {
+"use strict";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const now = () => performance.now() / 1000;
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const DPR = () => Math.min(2, window.devicePixelRatio || 1);
+function hash(a, b = 0) {
+  const s = Math.sin(a * 127.1 + b * 311.7 + 17.3) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+const HOLD_DELAY = 0.25, CHARGE = 0.9;
+const settings = { heat: 1, embers: true, sound: false };
+
+/* ============================================================
+   Synthesized WebAudio fire effects (opt-in only)
+   ============================================================ */
+let actx = null;
+function audio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === "suspended") actx.resume();
+  return actx;
+}
+function noiseBurst({ dur = 0.5, from = 800, to = 3000, gain = 0.22, type = "bandpass" }) {
+  const ac = audio(), t = ac.currentTime;
+  const buf = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  const f = ac.createBiquadFilter();
+  f.type = type;
+  f.frequency.setValueAtTime(from, t);
+  f.frequency.exponentialRampToValueAtTime(to, t + dur);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(ac.destination);
+  src.start(t);
+  src.stop(t + dur);
+}
+function thump(from = 140, to = 40, dur = 0.45, gain = 0.45) {
+  const ac = audio(), t = ac.currentTime;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(from, t);
+  o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination);
+  o.start(t);
+  o.stop(t + dur);
+}
+const sfx = {
+  ignite() { if (!settings.sound) return; noiseBurst({ dur: 0.45, from: 500, to: 2600, gain: 0.2 }); thump(120, 60, 0.25, 0.22); },
+  snuff() { if (!settings.sound) return; noiseBurst({ dur: 0.55, from: 2800, to: 420, gain: 0.11, type: "highpass" }); },
+  super() { if (!settings.sound) return; noiseBurst({ dur: 0.85, from: 320, to: 3800, gain: 0.28 }); thump(155, 36, 0.75, 0.55); },
+};
+
+/* ============================================================
+   Stats & DOM refs
+   ============================================================ */
+const stats = { ign: 0, sup: 0, heat: 0 };
+const ui = {
+  ign: $("#ignitions"),
+  sup: $("#supers"),
+  heatVal: $("#heat-val"),
+  heatFill: $("#heat-fill"),
+  blaze: $("#stage-blaze"),
+  chipOn: $("#chip-on"),
+  chipHover: $("#chip-hover"),
+  scorch: $("#scorch"),
+  pipeStatus: $("#pipe-status"),
+  stepConf: $("#step-conf"),
+};
+function restart(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+/* ============================================================
+   Procedural Canvas Flame Renderer
+   ============================================================ */
+const COLS = {};
+function readColors() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const k of ["flame-1", "flame-2", "flame-3", "flame-4"]) {
+    COLS[k] = cs.getPropertyValue("--" + k).trim() || "#ff9a2e";
+  }
+}
+readColors();
+function flamePath(ctx, cx, by, w, h, lean) {
+  ctx.beginPath();
+  ctx.moveTo(cx, by + w * 0.95);
+  ctx.bezierCurveTo(cx - w * 1.35, by + w * 0.85, cx - w * 1.05 + lean * 0.25, by - h * 0.38, cx + lean, by - h);
+  ctx.bezierCurveTo(cx + w * 1.05 + lean * 0.25, by - h * 0.38, cx + w * 1.35, by + w * 0.85, cx, by + w * 0.95);
+  ctx.closePath();
+}
+function vgrad(ctx, y0, y1, stops) {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  for (const [o, c] of stops) g.addColorStop(o, c);
+  return g;
+}
+function radialSprite(c) {
+  const sp = document.createElement("canvas");
+  sp.width = sp.height = 64;
+  const g = sp.getContext("2d");
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, c);
+  gr.addColorStop(0.35, c + "b0");
+  gr.addColorStop(1, c + "00");
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  return sp;
+}
+const FIRE_SPRITES = ["#fffbe8", "#fff1b8", COLS["flame-1"], COLS["flame-2"], COLS["flame-3"], COLS["flame-4"], "#7a1a06"].map(radialSprite);
+
+function drawFlame(b, t, a, hv, boost, hs) {
+  if (REDUCED) t = 0;
+  const cvs = b.canvas, ctx = b.ctx;
+  const s = (b.socketW || b.socket.offsetWidth) * DPR() * 1.25;
+  if (!s) return;
+  const W = Math.round(s * 2.6), H = Math.round(s * 4.4);
+  if (cvs.width !== W || cvs.height !== H) { cvs.width = W; cvs.height = H; }
+  ctx.clearRect(0, 0, W, H);
+  const sd = b.seed, cx = W / 2, by = H - s * 0.45;
+  const flick = Math.sin(t * 9.1 + sd) * 0.5 + Math.sin(t * 14.3 + sd * 2.1) * 0.3 + Math.sin(t * 23.7 + sd * 0.7) * 0.2;
+  const heat = 0.75 + 0.3 * hs;
+  const fullH = s * (1.3 + 1.0 * boost) * heat;
+  const fullW = s * (0.3 + 0.1 * boost) * heat;
+  const pilotH = s * (0.3 + 0.16 * hv), pilotW = s * (0.1 + 0.03 * hv);
+  const Hh = lerp(pilotH, fullH, a) * (1 + 0.05 * Math.sin(t * 21.7 + sd * 2.3) + 0.04 * flick * (0.5 + a));
+  const Ww = lerp(pilotW, fullW, a) * (1 + 0.04 * Math.sin(t * 7.7 + sd));
+  const lean = s * (0.05 * Math.sin(t * 6.3 + sd) + 0.02 * flick) * (0.4 + a) + b.lean * s;
+  const rot = (Math.sin(t * 17 + sd) * 0.6 + Math.sin(t * 29.3 + sd * 1.7) * 0.4) * 0.03 * (0.4 + a);
+
+  ctx.save();
+  ctx.translate(cx, by);
+  ctx.rotate(rot);
+  ctx.translate(-cx, -by);
+
+  if (a > 0.01) {
+    const gy = by - Hh * 0.4;
+    const gr = Math.min(Hh * 0.9, W / 2, gy, H - gy);
+    const g = ctx.createRadialGradient(cx, gy, 0, cx, gy, gr);
+    g.addColorStop(0, `rgba(255,130,40,${(0.48 * a * (0.8 + 0.3 * boost)).toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(255,70,15,${(0.16 * a).toFixed(3)})`);
+    g.addColorStop(1, "rgba(255,60,10,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  /* Cool steel-blue pilot light root */
+  ctx.globalCompositeOperation = "lighter";
+  ctx.shadowColor = "rgba(110,160,235,0.9)";
+  ctx.shadowBlur = s * 0.28;
+  ctx.globalAlpha = 0.6 + 0.35 * (1 - a);
+  flamePath(ctx, cx, by, lerp(pilotW, Ww * 0.6, a), lerp(pilotH, Hh * 0.2, a), lean * 0.3);
+  ctx.fillStyle = vgrad(ctx, by + pilotW, by - pilotH, [[0, "#3b82f6"], [0.5, "#60a5fa"], [1, "rgba(186,230,253,0.2)"]]);
+  ctx.fill();
+  ctx.globalCompositeOperation = "source-over";
+
+  if (a > 0.01) {
+    for (let q = 0; q < 4; q++) {
+      const side = [-0.55, 0.5, -0.2, 0.28][q];
+      const lick = 0.5 + 0.5 * Math.sin(t * (5.1 + q * 2.3) + sd * 1.7 + q * 2.1);
+      ctx.globalAlpha = a * (0.45 + 0.3 * lick);
+      ctx.shadowColor = COLS["flame-3"];
+      ctx.shadowBlur = s * 0.2;
+      flamePath(ctx, cx + Ww * side, by + s * 0.02, Ww * (0.42 + 0.12 * lick), Hh * (0.45 + 0.45 * lick), lean * 1.6 + Ww * side * 0.9);
+      ctx.fillStyle = vgrad(ctx, by, by - Hh, [[0, COLS["flame-4"]], [0.45, COLS["flame-3"]], [1, "rgba(255,150,60,0)"]]);
+      ctx.fill();
+    }
+    const layers = [[COLS["flame-4"], 1.12, 0.96], [COLS["flame-3"], 0.98, 0.9], [COLS["flame-2"], 0.8, 0.76], [COLS["flame-1"], 0.6, 0.6]];
+    layers.forEach(([c, wk, hk], i) => {
+      const wob = 0.07 * Math.sin(t * (8.3 + i * 3.7) + sd + i * 1.3) + 0.04 * Math.sin(t * (19.1 + i * 5.3) + sd * 2 + i);
+      ctx.globalAlpha = a * (i === 0 ? 0.6 : 0.72);
+      ctx.shadowColor = c;
+      ctx.shadowBlur = s * (0.22 + 0.14 * boost);
+      flamePath(ctx, cx, by + s * 0.015 * i, Ww * wk, Hh * hk * (1 + wob), lean * (1.15 - i * 0.2));
+      ctx.fillStyle = c;
+      ctx.fill();
+    });
+    ctx.shadowBlur = 0;
+
+    if (!REDUCED) {
+      ctx.globalCompositeOperation = "lighter";
+      const RATE = 150, LIFE = 0.85;
+      const j0 = Math.ceil((t - LIFE) * RATE), j1 = Math.floor(t * RATE);
+      for (let j = j0; j <= j1; j++) {
+        const k = sd * 7919 + j;
+        const life = 0.4 + 0.45 * hash(k, 1);
+        const u = (t - j / RATE) / life;
+        if (u < 0 || u >= 1) continue;
+        const wisp = hash(k, 7) < 0.14;
+        const rise = Math.pow(u, 0.85) * (wisp ? 1.35 : 1);
+        const side = (hash(k, 2) - 0.5) * 2;
+        const px = cx + lean * rise * 1.4 + side * Ww * 0.85 * (1 - Math.min(1, rise) * 0.85)
+          + Math.sin(t * 7.3 + hash(k, 3) * 6.28 + u * 5) * s * 0.07 * u;
+        const py = by - Hh * 1.02 * rise * (0.85 + 0.3 * hash(k, 4));
+        const r = Ww * (wisp ? 0.5 : 1.15) * (1 - 0.72 * u) * (0.7 + 0.5 * hash(k, 5));
+        const ci = Math.min(FIRE_SPRITES.length - 1, 2 + Math.floor(u * 4.5 + hash(k, 6) * 0.9));
+        ctx.globalAlpha = a * Math.pow(1 - u, 1.1) * clamp01(u * 3) * 0.42;
+        ctx.drawImage(FIRE_SPRITES[ci], px - r, py - r, r * 2, r * 2);
+      }
+      ctx.globalCompositeOperation = "source-over";
+    }
+
+    ctx.globalAlpha = a * 0.85;
+    ctx.shadowColor = "#fff4c9";
+    ctx.shadowBlur = s * 0.16;
+    flamePath(ctx, cx, by + s * 0.07, Ww * 0.28, Hh * 0.26, lean * 0.4);
+    ctx.fillStyle = vgrad(ctx, by + Ww * 0.4, by - Hh * 0.34, [[0, "#ffffff"], [0.6, "#fff4c9"], [1, COLS["flame-1"]]]);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+/* ============================================================
+   Shared Ember Engine
+   ============================================================ */
+const emCanvas = $("#embers");
+const emCtx = emCanvas.getContext("2d");
+const EM_COLORS = ["#ffe08a", "#ffd36b", "#ffb238", "#ff8a1f", "#ff5a1f", "#ff3d0a"];
+const GLOW = Object.fromEntries(EM_COLORS.map((c) => [c, radialSprite(c)]));
+const particles = [];
+const MAX_PARTICLES = REDUCED ? 120 : 900;
+function sizeEmbers() {
+  const d = DPR();
+  const w = Math.round(innerWidth * d), h = Math.round(innerHeight * d);
+  if (emCanvas.width !== w || emCanvas.height !== h) { emCanvas.width = w; emCanvas.height = h; }
+}
+sizeEmbers();
+addEventListener("resize", sizeEmbers);
+const col = () => EM_COLORS[Math.floor(Math.random() * EM_COLORS.length)];
+function socketPoint(b, yf) {
+  const r = b.socket.getBoundingClientRect();
+  return { x: r.left + r.width / 2 + scrollX, y: r.top + r.height * yf + scrollY };
+}
+function addParticle(p) {
+  if (particles.length >= MAX_PARTICLES) particles.shift();
+  particles.push({ age: 0, wob: Math.random() * 6.28, ...p });
+}
+function emberBurst(b, power) {
+  if (!settings.embers) return;
+  const o = socketPoint(b, 0.35);
+  const count = Math.round(26 * settings.heat * power * (REDUCED ? 0.3 : 1));
+  for (let i = 0; i < count; i++) {
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+    const sp = (1.2 + Math.random() * 3.6) * power;
+    addParticle({
+      x: o.x + (Math.random() - 0.5) * 10, y: o.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+      lift: -0.02, sway: 0.05, max: 45 + Math.random() * 55 * power, r: 0.8 + Math.random() * 2.2, c: col(),
+    });
+  }
+}
+function smokePuff(b) {
+  if (!settings.embers) return;
+  const o = socketPoint(b, 0.4);
+  for (let i = 0; i < 9; i++) {
+    addParticle({
+      smoke: true, x: o.x + (Math.random() - 0.5) * 14, y: o.y, vx: (Math.random() - 0.5) * 0.5, vy: -0.5 - Math.random() * 0.8,
+      lift: -0.004, sway: 0.03, max: 70 + Math.random() * 40, r: 4 + Math.random() * 5,
+    });
+  }
+}
+function trickle(b) {
+  const o = socketPoint(b, 0.25);
+  addParticle({
+    x: o.x + (Math.random() - 0.5) * 12, y: o.y, vx: (Math.random() - 0.5) * 0.6, vy: -0.6 - Math.random() * 1.1,
+    lift: -0.012, sway: 0.04, max: 55 + Math.random() * 45, r: 0.7 + Math.random() * 1.5, c: col(),
+  });
+}
+let emberDirty = false;
+function stepEmbers(dt) {
+  if (!particles.length && !emberDirty) return;
+  emberDirty = particles.length > 0;
+  sizeEmbers();
+  const d = DPR(), f = dt * 60;
+  emCtx.setTransform(1, 0, 0, 1, 0, 0);
+  emCtx.clearRect(0, 0, emCanvas.width, emCanvas.height);
+  emCtx.setTransform(d, 0, 0, d, -scrollX * d, -scrollY * d);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    const n = p.age * 60;
+    p.age += dt;
+    p.vx *= Math.pow(0.985, f);
+    p.x += p.vx * f + p.sway * 6.3 * Math.sin(p.wob + 0.14 * n) * f;
+    p.vy += p.lift * f;
+    p.y += p.vy * f;
+    const u = (p.age * 60) / p.max;
+    if (u >= 1) { particles.splice(i, 1); continue; }
+    const fade = (1 - u) * Math.min(1, u * 8);
+    if (p.smoke) {
+      emCtx.globalCompositeOperation = "source-over";
+      emCtx.globalAlpha = fade * 0.16;
+      emCtx.fillStyle = "#8a92a1";
+      emCtx.beginPath();
+      emCtx.arc(p.x, p.y, p.r * (1 + u * 2.5), 0, 6.283);
+      emCtx.fill();
+    } else {
+      emCtx.globalCompositeOperation = "lighter";
+      const halo = p.r * 7;
+      emCtx.globalAlpha = fade * 0.55;
+      emCtx.drawImage(GLOW[p.c], p.x - halo / 2, p.y - halo / 2, halo, halo);
+      emCtx.globalAlpha = fade;
+      emCtx.fillStyle = p.c;
+      emCtx.beginPath();
+      emCtx.arc(p.x, p.y, Math.max(0.1, p.r * (0.9 - u * 0.4)), 0, 6.283);
+      emCtx.fill();
+    }
+  }
+  emCtx.globalAlpha = 1;
+  emCtx.globalCompositeOperation = "source-over";
+}
+
+/* ============================================================
+   FireButton Component
+   ============================================================ */
+const listeners = new Set();
+let seedN = 0;
+class FireButton {
+  constructor(el) {
+    this.el = el;
+    this.seed = ++seedN;
+    el.innerHTML = `
+      <span class="fb-glow" aria-hidden="true"></span>
+      <span class="fb-ring" aria-hidden="true"></span>
+      <span class="fb-wave" aria-hidden="true"></span>
+      <span class="fb-body">
+        <span class="fb-socket" aria-hidden="true">
+          <canvas class="fb-flame"></canvas>
+          <svg class="fb-charge" viewBox="0 0 100 100"><circle cx="50" cy="50" r="47" pathLength="1"></circle></svg>
+        </span>
+        <span class="fb-label"><span class="fb-label-off"></span><span class="fb-label-on"></span></span>
+      </span>`;
+    this.body = $(".fb-body", el);
+    this.ring = $(".fb-ring", el);
+    this.wave = $(".fb-wave", el);
+    this.socket = $(".fb-socket", el);
+    this.socketW = 0;
+    new ResizeObserver(([e]) => { this.socketW = e.contentRect.width; }).observe(this.socket);
+    this.canvas = $(".fb-flame", el);
+    this.ctx = this.canvas.getContext("2d");
+    this.lblOff = $(".fb-label-off", el);
+    this.lblOn = $(".fb-label-on", el);
+    this.setLabels(el.dataset.off || "Preview", el.dataset.on || "Ready");
+
+    this.on = el.getAttribute("aria-pressed") === "true";
+    el.setAttribute("aria-pressed", String(this.on));
+    this.lit = this.on ? 1 : 0;
+    this.hoverTarget = 0;
+    this.hover = 0;
+    this.boost = 0;
+    this.charge = 0;
+    this.lean = 0;
+    this.visible = false;
+    this.pressing = false;
+    this.charging = false;
+    this.superDone = false;
+    this.nextTrickle = 0;
+    this.bind();
+  }
+  setLabels(off, on) {
+    this.lblOff.textContent = off;
+    this.lblOn.textContent = on;
+    if (!this.el.dataset.variant) this.el.setAttribute("aria-label", this.on ? on : off);
+  }
+  emit(type, detail) {
+    this.el.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
+    listeners.forEach((fn) => fn(type, this));
+  }
+  set(on) {
+    on = !!on;
+    if (on === this.on) return;
+    this.on = on;
+    this.el.setAttribute("aria-pressed", String(on));
+    if (!this.el.dataset.variant) this.el.setAttribute("aria-label", on ? this.lblOn.textContent : this.lblOff.textContent);
+    if (on) this.ignite(1);
+    else { smokePuff(this); sfx.snuff(); }
+    this.emit("firebutton:change", { on });
+  }
+  toggle() { this.set(!this.on); }
+  ignite(power) {
+    this.el.style.setProperty("--wave-scale", (1.18 + 0.12 * power).toFixed(2));
+    restart(this.wave, "go");
+    emberBurst(this, power);
+    stats.ign++;
+    stats.heat = Math.min(100, stats.heat + 14);
+    if (power === 1) sfx.ignite();
+  }
+  supercharge() {
+    const wasOff = !this.on;
+    this.boost = 1;
+    if (wasOff) {
+      this.on = true;
+      this.el.setAttribute("aria-pressed", "true");
+    }
+    this.el.style.setProperty("--wave-scale", "1.4");
+    restart(this.wave, "go");
+    emberBurst(this, 1.9);
+    stats.sup++;
+    if (wasOff) stats.ign++;
+    stats.heat = Math.min(100, stats.heat + 45);
+    if (!REDUCED) { restart(this.el, "is-shaking"); restart(ui.scorch, "go"); }
+    sfx.super();
+    this.emit("firebutton:supercharge", {});
+    if (wasOff) this.emit("firebutton:change", { on: true });
+  }
+  down() {
+    if (this.pressing) return;
+    if (settings.sound) audio();
+    this.pressing = true;
+    this.superDone = false;
+    this.downAt = now();
+    this.el.classList.add("is-pressing");
+    this.holdTimer = setTimeout(() => {
+      this.charging = true;
+      this.chargeStart = now();
+      this.el.classList.add("is-charging");
+      this.emit("firebutton:charge", {});
+    }, HOLD_DELAY * 1000);
+  }
+  up(cancel = false) {
+    if (!this.pressing) return;
+    clearTimeout(this.holdTimer);
+    const quick = !this.charging && !this.superDone && now() - this.downAt < HOLD_DELAY;
+    this.pressing = false;
+    this.charging = false;
+    this.el.classList.remove("is-pressing", "is-charging");
+    if (quick && !cancel) this.toggle();
+  }
+  bind() {
+    const el = this.el;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      el.setPointerCapture(e.pointerId);
+      this.down();
+    });
+    el.addEventListener("pointerup", () => this.up());
+    el.addEventListener("pointercancel", () => this.up(true));
+    el.addEventListener("lostpointercapture", () => this.up(true));
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      if (!e.repeat) { this.keyed = true; this.down(); }
+    });
+    el.addEventListener("keyup", (e) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      this.up();
+    });
+    el.addEventListener("blur", () => { this.up(true); this.hoverTarget = 0; });
+    el.addEventListener("focus", () => { if (el.matches(":focus-visible")) this.hoverTarget = 1; });
+    el.addEventListener("click", (e) => { if (e.detail === 0 && !this.keyed) this.toggle(); this.keyed = false; });
+    el.addEventListener("pointerenter", () => (this.hoverTarget = 1));
+    el.addEventListener("pointerleave", () => {
+      this.hoverTarget = 0;
+      this.body.style.translate = "";
+      this.ring.style.translate = "";
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (REDUCED) return;
+      const r = el.getBoundingClientRect();
+      const mx = ((e.clientX - (r.left + r.width / 2)) / r.width) * 14;
+      const my = ((e.clientY - (r.top + r.height / 2)) / r.height) * 10;
+      const tr = `${mx.toFixed(1)}px ${my.toFixed(1)}px`;
+      this.body.style.translate = tr;
+      this.ring.style.translate = tr;
+      this.lean = mx / 140;
+    });
+  }
+  update(t, dt) {
+    if (this.charging) {
+      this.charge = clamp01((now() - this.chargeStart) / CHARGE);
+      if (this.charge >= 1) {
+        this.charging = false;
+        this.superDone = true;
+        this.el.classList.remove("is-charging");
+        this.charge = 0;
+        this.supercharge();
+      } else if (settings.embers && t >= this.nextTrickle && Math.random() < this.charge * 0.7) {
+        trickle(this);
+        this.nextTrickle = t + 1 / 60;
+      }
+    } else this.charge = Math.max(0, this.charge - dt * 4);
+    this.el.style.setProperty("--charge", this.charge.toFixed(3));
+
+    const k = 1 - Math.exp(-dt / 0.18);
+    this.lit += ((this.on ? 1 : 0) - this.lit) * k;
+    this.hover += (this.hoverTarget - this.hover) * (1 - Math.exp(-dt / 0.1));
+    this.boost *= Math.exp(-dt * 2.2);
+    if (!this.hoverTarget) this.lean *= Math.exp(-dt * 4);
+
+    if (this.on && this.visible && !this.pressing && settings.embers && t >= this.nextTrickle) {
+      this.nextTrickle = t + 0.14;
+      if (Math.random() < 0.3 * settings.heat * (REDUCED ? 0.3 : 1)) trickle(this);
+    }
+    if (this.visible) drawFlame(this, t, this.lit, this.hover, this.boost + this.charge * 0.5, settings.heat);
+  }
+}
+
+const buttons = [];
+const visObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.target.__fb) e.target.__fb.visible = e.isIntersecting;
+}, { rootMargin: "240px 0px" });
+window.FireButton = {
+  upgradeAll(root = document) {
+    const made = $$(".fb", root).filter((el) => !el.__fb).map((el) => (el.__fb = new FireButton(el)));
+    made.forEach((b) => { buttons.push(b); visObserver.observe(b.el); });
+    return made;
+  },
+};
+window.FireButton.upgradeAll();
+const hero = $("#hero-fb").__fb;
+
+/* ============================================================
+   Gentoo Easy Playground Controls
+   ============================================================ */
+const stageState = { mode: "install", source: "binhost" };
+const STAGE_PRESETS = {
+  install: {
+    off: "Preview install",
+    on: "Plan approved",
+    binhost: { cmd: "emerge --pretend --getbinpkg media-video/obs-studio", badge: "Ready-made" },
+    source:  { cmd: "emerge --pretend --ask media-video/obs-studio", badge: "Local build" },
+    flathub: { cmd: "flatpak install --noninteractive flathub com.obsproject.Studio", badge: "Flathub" },
+  },
+  update: {
+    off: "Sync @world",
+    on: "World updated",
+    binhost: { cmd: "emerge --ask --verbose --update --deep --newuse --getbinpkg @world", badge: "Binhost + @world" },
+    source:  { cmd: "emerge --ask --verbose --update --deep --newuse @world", badge: "Full rebuild" },
+    flathub: { cmd: "flatpak update --assumeyes && emaint sync --auto", badge: "Flatpak + Sync" },
+  },
+  clean: {
+    off: "Scan unused",
+    on: "Clean list ready",
+    binhost: { cmd: "emerge --pretend --depclean && eclean-dist --pretend", badge: "Safe dry-run" },
+    source:  { cmd: "emerge --pretend --depclean && eclean-dist --deep", badge: "Distfiles" },
+    flathub: { cmd: "flatpak uninstall --unused", badge: "Flatpak runtimes" },
+  },
+  gaming: {
+    off: "Gaming stack",
+    on: "Vulkan + Steam",
+    binhost: { cmd: "emerge --ask --getbinpkg games-util/gamemode gui-wm/gamescope", badge: "Gentoo + GURU" },
+    source:  { cmd: "emerge --ask games-util/steam-launcher dev-util/vulkan-tools", badge: "steam-overlay" },
+    flathub: { cmd: "flatpak install flathub com.valvesoftware.Steam net.lutris.Lutris", badge: "Flathub 32-bit" },
+  },
+};
+
+const stageCmdOut = $("#stage-cmd-out");
+const stageCmdBadge = $("#stage-cmd-badge");
+function syncStagePreview() {
+  const preset = STAGE_PRESETS[stageState.mode];
+  const src = preset[stageState.source];
+  hero.setLabels(preset.off, preset.on);
+  stageCmdOut.textContent = src.cmd;
+  stageCmdBadge.textContent = src.badge;
+}
+
+function segGroup(name, apply) {
+  const btns = $$(`.seg[data-control="${name}"] button`);
+  btns.forEach((b) => b.addEventListener("click", () => {
+    btns.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    apply(b.dataset.value);
+  }));
+}
+segGroup("mode", (v) => { stageState.mode = v; syncStagePreview(); });
+segGroup("source", (v) => { stageState.source = v; syncStagePreview(); });
+segGroup("surface", (v) => {
+  if (v === "light") hero.el.dataset.surface = "light";
+  else delete hero.el.dataset.surface;
+});
+syncStagePreview();
+
+function bindSwitch(el, key) {
+  el.addEventListener("click", () => {
+    settings[key] = !settings[key];
+    el.setAttribute("aria-checked", String(settings[key]));
+    if (key === "sound" && settings.sound) audio();
+  });
+}
+bindSwitch($("#sw-embers"), "embers");
+bindSwitch($("#sw-sound"), "sound");
+
+const range = $("#heat-range");
+const jobsVal = $("#jobs-val");
+function applyHeat() {
+  settings.heat = parseFloat(range.value);
+  document.documentElement.style.setProperty("--heat", settings.heat.toFixed(2));
+  range.style.setProperty("--fill", `${(((settings.heat - 0.2) / 1.8) * 100).toFixed(1)}%`);
+  const jobs = Math.max(1, Math.round(settings.heat * 8));
+  jobsVal.textContent = `-j${jobs} · ${settings.heat.toFixed(2)}x`;
+}
+range.addEventListener("input", applyHeat);
+applyHeat();
+
+/* ============================================================
+   Interactive Workflow Cards
+   ============================================================ */
+/* Card 1: Search dry-run feedback */
+const pkgNote = $("#pkg-preview-note");
+$("#search-fb").addEventListener("firebutton:change", (e) => {
+  pkgNote.textContent = e.detail.on
+    ? "Preview OK · 0 masked · /var/backups/gentoo-easy armed"
+    : "Tap to run emerge --pretend before touching /etc/portage.";
+  pkgNote.classList.toggle("is-hot", e.detail.on);
+});
+
+/* Card 2: Live USE flags line */
+const usePreview = $("#use-preview");
+const useBtns = $$(".use-fb");
+function updateUseLine() {
+  const tokens = useBtns.map((btn) => {
+    const on = btn.getAttribute("aria-pressed") === "true";
+    return (on ? "" : "-") + btn.dataset.flag;
+  });
+  usePreview.textContent = `media-video/obs-studio ${tokens.join(" ")}`;
+}
+useBtns.forEach((btn) => btn.addEventListener("firebutton:change", updateUseLine));
+updateUseLine();
+
+/* Card 4: 7-Step @world Update Pipeline */
+$("#pipe-fb").addEventListener("firebutton:change", (e) => {
+  ui.stepConf.classList.toggle("is-lit", e.detail.on);
+  ui.pipeStatus.textContent = e.detail.on ? "7 of 7 steps complete" : "6 of 7 checks ready";
+  ui.pipeStatus.classList.toggle("is-hot", e.detail.on);
+});
+
+/* ============================================================
+   Install Tabs, Live Code Typing & Copy
+   ============================================================ */
+const INSTALL_SNIPPETS = {
+  prebuilt: {
+    html: [
+      `<span class="tok-com"># 1. Install runtime dependencies on Gentoo (64-bit Intel / AMD)</span>`,
+      `<span class="tok-cmd">sudo</span> emerge <span class="tok-flag">--ask --noreplace</span> <span class="tok-pkg">gui-libs/gtk gui-libs/libadwaita \\</span>`,
+      `  <span class="tok-pkg">media-libs/fontconfig net-misc/curl sys-auth/polkit</span>`,
+      ``,
+      `<span class="tok-com"># 2. Unpack the latest .tar.gz release, then install for your user</span>`,
+      `<span class="tok-cmd">install</span> <span class="tok-flag">-Dm755</span> gentooeasy <span class="tok-str">~/.local/bin/gentooeasy</span>`,
+      `<span class="tok-cmd">bash</span> scripts/install-desktop.sh`,
+    ],
+    raw: `sudo emerge --ask --noreplace gui-libs/gtk gui-libs/libadwaita media-libs/fontconfig net-misc/curl sys-auth/polkit\ninstall -Dm755 gentooeasy ~/.local/bin/gentooeasy\nbash scripts/install-desktop.sh`,
+  },
+  source: {
+    html: [
+      `<span class="tok-com"># 1. Install build dependencies</span>`,
+      `<span class="tok-cmd">sudo</span> emerge <span class="tok-flag">--ask --noreplace</span> <span class="tok-pkg">gui-libs/gtk gui-libs/libadwaita \\</span>`,
+      `  <span class="tok-pkg">net-misc/curl sys-auth/polkit dev-vcs/git dev-lang/rust-bin</span>`,
+      ``,
+      `<span class="tok-com"># 2. Clone, compile with Cargo and add desktop launcher</span>`,
+      `<span class="tok-cmd">git</span> clone <span class="tok-str">https://github.com/danny19862025/GentooEasy.git</span>`,
+      `<span class="tok-cmd">cd</span> GentooEasy && <span class="tok-cmd">cargo</span> install <span class="tok-flag">--path . --locked</span>`,
+      `<span class="tok-cmd">bash</span> scripts/install-desktop.sh`,
+    ],
+    raw: `sudo emerge --ask --noreplace gui-libs/gtk gui-libs/libadwaita net-misc/curl sys-auth/polkit dev-vcs/git dev-lang/rust-bin\ngit clone https://github.com/danny19862025/GentooEasy.git\ncd GentooEasy && cargo install --path . --locked\nbash scripts/install-desktop.sh`,
+  },
+  remove: {
+    html: [
+      `<span class="tok-com"># Remove binary, launcher and icon (keeps ~/.config/gentooeasy)</span>`,
+      `<span class="tok-cmd">rm</span> <span class="tok-flag">-f</span> <span class="tok-str">~/.cargo/bin/gentooeasy</span> <span class="tok-str">~/.local/bin/gentooeasy</span> \\`,
+      `  <span class="tok-str">~/.local/share/applications/gentooeasy.desktop</span> \\`,
+      `  <span class="tok-str">~/.local/share/icons/hicolor/scalable/apps/gentooeasy.svg</span>`,
+      ``,
+      `<span class="tok-com"># To undo Portage changes, remove zz-gentoo-easy files or check</span>`,
+      `<span class="tok-com"># /var/backups/gentoo-easy for timestamped snapshots</span>`,
+    ],
+    raw: `rm -f ~/.cargo/bin/gentooeasy ~/.local/bin/gentooeasy ~/.local/share/applications/gentooeasy.desktop ~/.local/share/icons/hicolor/scalable/apps/gentooeasy.svg`,
+  },
+};
+
+let activeTab = "prebuilt";
+let codeRevealed = false;
+let codeTimers = [];
+const codeEl = $("#code");
+const caret = document.createElement("span");
+caret.className = "code-caret";
+codeEl.parentElement.appendChild(caret);
+
+function placeCaret(ln) {
+  caret.style.transform = `translate(${ln.offsetLeft + ln.offsetWidth + 3}px, ${ln.offsetTop + (ln.offsetHeight - 17) / 2}px)`;
+}
+function renderCodeTab(tab, animate = true) {
+  activeTab = tab;
+  codeTimers.forEach(clearTimeout);
+  codeTimers = [];
+  const snippet = INSTALL_SNIPPETS[tab];
+  codeEl.innerHTML = snippet.html.map((l) => `<span class="ln">${l || " "}</span>`).join("\n");
+  const lines = $$(".ln", codeEl);
+  if (REDUCED || !animate) {
+    lines.forEach((l) => l.classList.add("typed"));
+    caret.classList.remove("on");
+    return;
+  }
+  caret.classList.add("on");
+  lines.forEach((ln, i) => {
+    const id = setTimeout(() => {
+      ln.classList.add("typed");
+      if (ln.textContent.trim()) {
+        placeCaret(ln);
+        ln.classList.add("flash");
+        requestAnimationFrame(() => requestAnimationFrame(() => ln.classList.remove("flash")));
+      }
+      if (i === lines.length - 1) setTimeout(() => caret.classList.remove("on"), 1200);
+    }, 120 + i * 85);
+    codeTimers.push(id);
+  });
+}
+renderCodeTab("prebuilt", false);
+
+const tabBtns = $$(".tab-btn");
+tabBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    tabBtns.forEach((x) => x.setAttribute("aria-selected", String(x === btn)));
+    renderCodeTab(btn.dataset.tab, true);
+  });
+});
+
+const copyBtn = $("#copy-code");
+copyBtn.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(INSTALL_SNIPPETS[activeTab].raw); } catch (_) {}
+  copyBtn.textContent = "Copied";
+  copyBtn.classList.add("is-done");
+  clearTimeout(copyBtn._t);
+  copyBtn._t = setTimeout(() => { copyBtn.textContent = "Copy"; copyBtn.classList.remove("is-done"); }, 1600);
+});
+
+const revealObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    const el = e.target;
+    el.classList.add("in");
+    if (el.classList.contains("api")) {
+      $$(".api-row", el).forEach((r, i) => (r.style.transitionDelay = `${200 + i * 55}ms`));
+    }
+    if (el.id === "code-card" && !codeRevealed) {
+      codeRevealed = true;
+      renderCodeTab(activeTab, true);
+    }
+    revealObserver.unobserve(el);
+  }
+}, { threshold: 0.16 });
+$$(".reveal").forEach((el) => revealObserver.observe(el));
+
+/* ============================================================
+   Live-code Decoding Headings
+   ============================================================ */
+const GLYPHS = "{}[]<>/\\=+*;:$#_%&|~^01";
+const CHAR_T = 0.03, GLYPH_T = 0.12;
+function splitChars(root) {
+  const out = [];
+  const walk = (node) => {
+    for (const n of [...node.childNodes]) {
+      if (n.nodeType === 3) {
+        const frag = document.createDocumentFragment();
+        for (const ch of n.textContent) {
+          const el = document.createElement("span");
+          el.className = "ch";
+          el.setAttribute("aria-hidden", "true");
+          el.textContent = ch;
+          frag.appendChild(el);
+          out.push({ el, em: !!n.parentElement.closest("em"), space: !ch.trim(), s: null, c: null, g: null });
+        }
+        n.replaceWith(frag);
+      } else if (n.nodeType === 1) walk(n);
+    }
+  };
+  walk(root);
+  return out;
+}
+const heads = $$(".live-head").map((el, i) => {
+  el.setAttribute("aria-label", el.textContent.replace(/\s+/g, " ").trim());
+  return { el, i, chars: splitChars(el), ems: $$("em", el), t0: null, visible: false, done: false, m: null, tear: null };
+});
+function startHead(h, t) {
+  if (h.t0 !== null) return;
+  h.t0 = REDUCED ? -100 : t;
+}
+const headObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const h = heads.find((x) => x.el === e.target);
+    h.visible = e.isIntersecting;
+    if (e.isIntersecting) startHead(h, now() + (h.i === 0 ? 0.22 : 0.12));
+  }
+}, { threshold: 0.4 });
+heads.forEach((h) => {
+  h.chars.forEach((c) => { c.s = "h"; c.el.dataset.s = "h"; });
+  headObserver.observe(h.el);
+});
+
+const fx = { decodeAt: -10, flashAt: -10, flashSeed: 0 };
+listeners.add((type) => {
+  if (type === "firebutton:supercharge") fx.decodeAt = now();
+  if (type === "firebutton:change" || type === "firebutton:supercharge") { fx.flashAt = now(); fx.flashSeed++; }
+});
+
+function stepHeads(t) {
+  if (REDUCED) {
+    heads.forEach((h) => {
+      if (h.done) return;
+      h.chars.forEach((c) => { delete c.el.dataset.s; delete c.el.dataset.c; });
+      h.ems.forEach((em) => em.removeAttribute("data-m"));
+      h.done = true;
+    });
+    return;
+  }
+  const charge = buttons.reduce((m, b) => Math.max(m, b.charging ? b.charge : 0), 0);
+  const step = Math.floor(t / 0.11);
+  const glyph = (hi, ci) => GLYPHS[Math.floor(hash(hi * 131 + ci, Math.floor(t / 0.045)) * GLYPHS.length)];
+  for (const h of heads) {
+    if (h.t0 === null || (!h.visible && h.done)) continue;
+    const n = h.chars.length, T0 = h.t0, tEnd = T0 + n * CHAR_T, bloom = tEnd + 0.3;
+    const v = charge > 0 ? Math.pow(charge, 2) * 0.72 : 0;
+    const decoding = t - fx.decodeAt < 0.6;
+    const flashing = t - fx.flashAt < 0.12 && t > bloom;
+    const flash = flashing ? { from: Math.floor(hash(fx.flashSeed, h.i + 1) * n), len: 4 + Math.floor(hash(fx.flashSeed, h.i + 7) * 4) } : null;
+    const tear = v > 0.3 ? `${((hash(h.i * 31 + step, 3) - 0.5) * 30 * v).toFixed(1)}px 0` : "";
+    if (tear !== h.tear) { h.tear = tear; h.el.style.translate = tear; }
+
+    const mid = (n - 1) / 2;
+    const typing = t >= T0 && t < tEnd;
+    const typedTo = Math.floor((t - T0) / CHAR_T);
+    const endCaret = t >= tEnd && t < bloom + 0.5 && Math.floor(t / 0.22) % 2 === 0;
+    let busy = typing || t < bloom + n * 0.015 + 0.5 || v > 0 || decoding || flashing;
+    h.chars.forEach((c, i) => {
+      const tc = T0 + i * CHAR_T;
+      let st = "", g = "";
+      if (t < tc) st = "h";
+      else if (!c.space && t < tc + GLYPH_T) { st = "g"; g = glyph(h.i, i); }
+      else if (t < bloom + i * 0.015) st = "m";
+      if (st !== "h" && !c.space) {
+        if (v > 0 && hash(h.i * 997 + i, step) < v) { st = "g"; g = glyph(h.i, i); }
+        if (decoding && t < fx.decodeAt + Math.abs(i - mid) * 0.022) { st = "g"; g = glyph(h.i, i); }
+        if (st === "" && flash && !c.em && i >= flash.from && i < flash.from + flash.len) st = "i";
+      }
+      const cr = typing && i === typedTo ? "1" : endCaret && i === n - 1 ? "e" : "";
+      if (st !== c.s) { c.s = st; if (st) c.el.dataset.s = st; else delete c.el.dataset.s; }
+      if (g !== c.g) { c.g = g; if (g) c.el.dataset.g = g; }
+      if (cr !== c.c) { c.c = cr; if (cr) c.el.dataset.c = cr; else delete c.el.dataset.c; }
+    });
+    const muted = t < bloom + n * 0.008;
+    if (muted !== h.m) { h.m = muted; h.ems.forEach((em) => em.toggleAttribute("data-m", muted)); }
+    h.done = !busy;
+  }
+}
+
+/* ============================================================
+   Main Frame Loop
+   ============================================================ */
+let last = now();
+const shown = { ign: -1, sup: -1, heat: -1, on: null, hv: null, blaze: null };
+function frame() {
+  const t = now();
+  const dt = Math.min(0.05, t - last);
+  last = t;
+
+  for (const b of buttons) b.update(t, dt);
+
+  stats.heat = Math.max(0, stats.heat - 4 * dt);
+  if (stats.ign !== shown.ign) ui.ign.textContent = shown.ign = stats.ign;
+  if (stats.sup !== shown.sup) ui.sup.textContent = shown.sup = stats.sup;
+  ui.heatFill.style.width = `${stats.heat.toFixed(2)}%`;
+  const hv = Math.round(stats.heat);
+  if (hv !== shown.heat) ui.heatVal.textContent = `${(shown.heat = hv)}%`;
+  const blaze = stats.heat > 55;
+  if (blaze !== shown.blaze) ui.blaze.classList.toggle("on", (shown.blaze = blaze));
+  if (hero.on !== shown.on) {
+    shown.on = hero.on;
+    ui.chipOn.classList.toggle("is-true", hero.on);
+    ui.chipOn.querySelector("b").textContent = String(hero.on);
+  }
+  const hov = hero.hoverTarget > 0;
+  if (hov !== shown.hv) {
+    shown.hv = hov;
+    ui.chipHover.classList.toggle("is-true", hov);
+    ui.chipHover.querySelector("b").textContent = String(hov);
+  }
+
+  stepEmbers(dt);
+  stepHeads(t);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

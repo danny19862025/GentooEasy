@@ -1,5 +1,17 @@
-<p align="center"><img src="assets/gentooeasy.svg" alt="Gentoo Easy logo" width="96" height="96" /></p>
+<p align="center">
+  <a href="https://danny19862025.github.io/GentooEasy/">
+    <img src="assets/gentooeasy.svg" alt="Gentoo Easy logo" width="96" height="96" />
+  </a>
+</p>
 <h1 align="center">Gentoo Easy</h1>
+
+<p align="center">
+  <a href="https://danny19862025.github.io/GentooEasy/"><strong>Visit the Gentoo Easy Website</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/danny19862025/GentooEasy/releases"><strong>Releases</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#install"><strong>Install</strong></a>
+</p>
 
 A beginner-friendly desktop app for finding, installing and looking after software on Gentoo Linux. It is built with Rust, GTK4 and libadwaita.
 
