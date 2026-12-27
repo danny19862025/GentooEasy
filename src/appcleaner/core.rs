@@ -276,7 +276,7 @@ pub fn trash_path(path: &Path) -> Result<(), String> {
             Ok(())
         } else {
             Err(format!(
-                "Host Trash failed: {}. Ensure gio is installed (libglib2.0-bin on Debian/Ubuntu, glib2 on Arch/Fedora).",
+                "Host Trash failed: {}. Ensure gio is installed (dev-libs/glib).",
                 String::from_utf8_lossy(&output.stderr).trim()
             ))
         }
@@ -300,46 +300,45 @@ fn host_output(tool: &str, args: &[&str]) -> std::io::Result<Output> {
         Command::new(tool).args(args).output()
     }
 }
-fn available(tool: &str) -> bool {
-    host_output("sh", &["-c", "command -v \"$1\"", "appcleaner", tool])
-        .is_ok_and(|out| out.status.success())
-}
-fn rpm_remove_command(
-    has_ostree: bool,
-    has_zypper: bool,
-    has_dnf: bool,
-    has_yum: bool,
-) -> Option<&'static str> {
-    // The RPM database on an immutable OS includes base packages which cannot be removed normally.
-    if has_ostree {
-        None
-    } else if has_zypper {
-        Some("sudo zypper remove")
-    } else if has_dnf {
-        Some("sudo dnf remove")
-    } else if has_yum {
-        Some("sudo yum remove")
-    } else {
-        None
-    }
-}
-fn package_from_query(tool: &str, output: &str) -> Option<String> {
-    let line = output.lines().next()?.trim();
-    let package = if tool == "dpkg-query" {
-        line.split_once(": ")?.0
-    } else {
-        line
+/// `category/name-1.2-r3` without its version.
+fn package_name(category: &str, folder: &str) -> Option<String> {
+    let base = match folder.rsplit_once("-r") {
+        Some((base, revision)) if revision.bytes().all(|c| c.is_ascii_digit()) => base,
+        _ => folder,
     };
-    // Do not guess when a query returns diversions, multiple owners, or an invalid package identifier.
-    if package.is_empty()
-        || !package
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "+-._:".contains(c))
-    {
-        None
-    } else {
-        Some(package.to_owned())
+    let (name, version) = base.rsplit_once('-')?;
+    let package = format!("{category}/{name}");
+    (version.starts_with(|c: char| c.is_ascii_digit()) && crate::valid_id(&package))
+        .then_some(package)
+}
+/// Find the one installed package that owns `target`, from Portage's own file lists.
+fn package_owner(database: &Path, target: &Path) -> Option<String> {
+    let target = target.to_str().filter(|path| !path.contains('\n'))?;
+    let wanted = [format!("obj {target} "), format!("sym {target} -> ")];
+    let mut owners = std::collections::BTreeSet::new();
+    for category in fs::read_dir(database).ok()?.flatten() {
+        for package in fs::read_dir(category.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(contents) = fs::read(package.path().join("CONTENTS")) else {
+                continue;
+            };
+            let contents = String::from_utf8_lossy(&contents);
+            if contents
+                .lines()
+                .any(|line| wanted.iter().any(|start| line.starts_with(start)))
+            {
+                owners.insert(package_name(
+                    &category.file_name().to_string_lossy(),
+                    &package.file_name().to_string_lossy(),
+                )?);
+            }
+        }
     }
+    // Do not guess between several owners.
+    (owners.len() == 1).then(|| owners.pop_first())?
 }
 pub fn uninstall_hint(app: &App) -> String {
     if let Some(id) = &app.flatpak {
@@ -366,29 +365,9 @@ pub fn uninstall_hint(app: &App) -> String {
             targets.push(PathBuf::from(path));
         }
     }
-    let rpm_prefix = rpm_remove_command(
-        available("rpm-ostree"),
-        available("zypper"),
-        available("dnf"),
-        available("yum"),
-    );
     for target in targets {
-        let Some(target) = target.to_str() else {
-            continue;
-        };
-        for (tool, args, prefix) in [
-            ("pacman", vec!["-Qqo", target], Some("sudo pacman -Rns")),
-            ("dpkg-query", vec!["-S", target], Some("sudo apt remove")),
-            ("rpm", vec!["-qf", "--qf", "%{NAME}", target], rpm_prefix),
-        ] {
-            let Some(prefix) = prefix else { continue };
-            if let Ok(out) = host_output(tool, &args)
-                && out.status.success()
-                && let Some(package) =
-                    package_from_query(tool, &String::from_utf8_lossy(&out.stdout))
-            {
-                return format!("{prefix} {}", quote(&package));
-            }
+        if let Some(package) = package_owner(Path::new("/var/db/pkg"), &target) {
+            return format!("sudo emerge --ask --depclean {}", quote(&package));
         }
     }
     "No supported package owner found. Use your software center or the original installer (including Snap, AppImage, Nix, and immutable system apps).".into()
@@ -402,11 +381,7 @@ pub fn uninstall_terminal_args(hint: &str) -> Result<Vec<String>, String> {
         .collect();
     let prefixes: &[&[&str]] = &[
         &["flatpak", "uninstall"],
-        &["sudo", "pacman", "-Rns"],
-        &["sudo", "apt", "remove"],
-        &["sudo", "dnf", "remove"],
-        &["sudo", "yum", "remove"],
-        &["sudo", "zypper", "remove"],
+        &["sudo", "emerge", "--ask", "--depclean"],
     ];
     if !prefixes.iter().any(|prefix| {
         args.len() == prefix.len() + 1 && prefix.iter().zip(&args).all(|(a, b)| *a == b)
@@ -418,7 +393,7 @@ pub fn uninstall_terminal_args(hint: &str) -> Result<Vec<String>, String> {
         || package.starts_with('-')
         || !package
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"+-._:".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b"+-._:/".contains(&c))
     {
         return Err("Invalid package identifier; nothing was run.".into());
     }
@@ -436,40 +411,36 @@ pub fn uninstall_terminal_args(hint: &str) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
     #[test]
-    fn rpm_commands_respect_distro_and_immutable_hosts() {
-        assert_eq!(
-            rpm_remove_command(false, true, true, false),
-            Some("sudo zypper remove")
-        );
-        assert_eq!(
-            rpm_remove_command(false, false, true, false),
-            Some("sudo dnf remove")
-        );
-        assert_eq!(
-            rpm_remove_command(false, false, false, true),
-            Some("sudo yum remove")
-        );
-        assert_eq!(rpm_remove_command(true, false, true, false), None);
-        assert_eq!(rpm_remove_command(false, false, false, false), None);
-    }
-    #[test]
-    fn package_owner_parsing_preserves_debian_architecture() {
-        assert_eq!(
-            package_from_query(
-                "dpkg-query",
-                "example:amd64: /usr/share/applications/example.desktop\n"
+    fn owner_comes_from_portage_file_lists() {
+        for (folder, name) in [
+            ("tool-2-gui-1.4-r1", Some("a/tool-2-gui")),
+            ("font-adobe-100dpi-1.0.4", Some("a/font-adobe-100dpi")),
+            ("gtk+-3.24.50", Some("a/gtk+")),
+            ("no-version", None),
+            ("bad;id-1", None),
+        ] {
+            assert_eq!(package_name("a", folder).as_deref(), name, "{folder}");
+        }
+        let root = env::temp_dir().join(format!("gentooeasy-owner-{}", std::process::id()));
+        for (package, contents) in [
+            (
+                "a/one-1",
+                "dir /usr\nobj /usr/bin/one d41d8 1\nsym /usr/bin/uno -> one 1\nobj /usr/share/both x 1\n",
             ),
-            Some("example:amd64".into())
-        );
-        assert_eq!(
-            package_from_query("pacman", "example\n"),
-            Some("example".into())
-        );
-        assert_eq!(package_from_query("rpm", "example; touch /tmp/oops"), None);
-        assert_eq!(
-            package_from_query("dpkg-query", "diversion by other from: /path"),
-            None
-        );
+            (
+                "b/two-2-r1",
+                "obj /usr/bin/one-more d41d8 1\nobj /usr/share/both x 1\n",
+            ),
+        ] {
+            fs::create_dir_all(root.join(package)).unwrap();
+            fs::write(root.join(package).join("CONTENTS"), contents).unwrap();
+        }
+        let owner = |path: &str| package_owner(&root, Path::new(path));
+        assert_eq!(owner("/usr/bin/one").as_deref(), Some("a/one"));
+        assert_eq!(owner("/usr/bin/uno").as_deref(), Some("a/one"));
+        assert_eq!(owner("/usr/share/both"), None);
+        assert_eq!(owner("/usr/bin/missing"), None);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn parses_only_main_section() {
@@ -520,15 +491,19 @@ mod tests {
     }
     #[test]
     fn terminal_uninstall_rejects_shell_commands_and_keeps_package_as_an_argument() {
-        let args = uninstall_terminal_args("sudo pacman -Rns 'example-package'").unwrap();
-        assert_eq!(&args[4..], ["sudo", "pacman", "-Rns", "example-package"]);
+        let args =
+            uninstall_terminal_args("sudo emerge --ask --depclean 'app-misc/example'").unwrap();
+        assert_eq!(
+            &args[4..],
+            ["sudo", "emerge", "--ask", "--depclean", "app-misc/example"]
+        );
         for hint in [
             "No supported package owner found.",
-            "sudo pacman -Rns --noconfirm",
+            "sudo emerge --ask --depclean --ask=n",
             "flatpak uninstall 'app; touch /tmp/should-not-run'",
             "flatpak uninstall org.example.App && echo injected",
             "sh -c echo",
-            "sudo pacman -Rns '$(touch /tmp/should-not-run)'",
+            "sudo emerge --ask --depclean '$(touch /tmp/should-not-run)'",
         ] {
             assert!(uninstall_terminal_args(hint).is_err(), "{hint}");
         }

@@ -2,26 +2,40 @@
 import contextlib
 import fcntl
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('gentooeasy_setup', ROOT / 'scripts/gaming.py')
-runtime = importlib.util.module_from_spec(spec)
-sys.modules['gentooeasy_setup'] = runtime
-spec.loader.exec_module(runtime)
-spec = importlib.util.spec_from_file_location('developer', ROOT / 'scripts/developer.py')
-d = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(d)
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+core = load('management', 'scripts/system-management.py')
+portage_easy = load('portage_easy', 'scripts/portage_easy.py')
+runtime = load('gentooeasy_setup', 'scripts/gaming.py')
+d = load('developer', 'scripts/developer.py')
 d.MANIFEST = json.loads((ROOT / 'data/developer-tools.json').read_text())
-AVAILABLE = {p: 'extra/' + p for item in d.MANIFEST['tools'] for p in item['packages']}
-AVAILABLE['flatpak'] = 'extra/flatpak'
+AVAILABLE = {n: 'ready' for item in d.MANIFEST['tools'] for p in item['packages'] for n in p.split('|')}
+DOCKER, PODMAN, FLATPAK = 'app-containers/docker', 'app-containers/podman', 'sys-apps/flatpak'
+GIT, LFS = 'dev-vcs/git', 'dev-vcs/git-lfs'
+
+
+def planned(changes=None, problems=()):
+    return {'packages': [{'name': 'a/b-1', 'binary': False, 'action': 'Install'}], 'changes': changes or {}, 'reasons': {}, 'problems': list(problems), 'download': '1 KiB', 'output': 'emerge output'}
+
+
+def emerge(*names):
+    return ['pkexec', '--disable-internal-agent', '/usr/bin/emerge', '--ask', '--verbose', '--noreplace', *names]
 
 
 def request(*selected, **kwargs):
@@ -29,70 +43,48 @@ def request(*selected, **kwargs):
 
 
 class PlanningTests(unittest.TestCase):
-    def test_manifest_defaults_and_all_four_presets(self):
+    def test_manifest_defaults_and_presets(self):
         d.validate_manifest()
         self.assertEqual(sum(i.get('recommended', False) for i in d.MANIFEST['tools']), 8)
         for name in ['Recommended', 'Advanced', 'Basic Developer', 'Full Stack Developer', 'Linux App Developer', 'AI Developer']:
             plan = d.plan(request(*d.MANIFEST['presets'][name]), set(), set(), AVAILABLE)
             self.assertTrue(plan['selected'])
         self.assertNotIn('ollama', d.MANIFEST['presets']['AI Developer'])
-        self.assertEqual(len(d.tools()), 52)
+        self.assertEqual(len(d.tools()), 50)
 
     def test_only_selected_and_required_dependencies(self):
         plan = d.plan(request('compose'), set(), set(), AVAILABLE)
         self.assertEqual(plan['selected'], ['docker', 'compose'])
-        self.assertEqual(plan['targets'], ['extra/docker', 'extra/docker-compose'])
+        self.assertEqual(plan['targets'], [DOCKER, 'app-containers/docker-cli', 'app-containers/docker-compose'])
         self.assertNotIn('git', plan['selected'])
         self.assertEqual(d.plan(request('pip'), set(), set(), AVAILABLE)['selected'], ['python', 'pip'])
-        self.assertEqual(d.plan(request('distrobox'), {'docker'}, set(), AVAILABLE)['selected'], ['distrobox'])
+        self.assertEqual(d.plan(request('distrobox'), {DOCKER}, set(), AVAILABLE)['selected'], ['distrobox'])
         self.assertEqual(d.plan(request('distrobox'), set(), set(), AVAILABLE)['selected'], ['podman', 'distrobox'])
 
     def test_partial_packages_are_skipped_and_targets_deduplicated(self):
-        plan = d.plan(request('git', 'git'), {'git'}, set(), AVAILABLE)
-        self.assertEqual(plan['targets'], ['extra/git-lfs'])
+        plan = d.plan(request('git', 'git'), {GIT}, set(), AVAILABLE)
+        self.assertEqual(plan['targets'], [LFS])
         self.assertEqual(plan['selected'], ['git'])
-        self.assertEqual(d.plan(request('git'), {'git', 'git-lfs'}, set(), AVAILABLE)['operations'], [])
+        self.assertEqual(d.plan(request('git'), {GIT, LFS}, set(), AVAILABLE)['operations'], [])
 
-    def test_editors_remain_distinct_and_native_conflicts_rejected(self):
-        plan = d.plan(request('code-oss', 'vscode'), set(), set(), AVAILABLE)
-        self.assertIn('extra/code', plan['targets'])
-        self.assertEqual(plan['steps'][0]['app'], 'com.visualstudio.code')
-        req = request('code-oss', 'vscode', allow_aur=True)
-        req['sources']['vscode'] = 'aur'
-        with self.assertRaisesRegex(ValueError, 'Conflicting native editors'):
-            d.plan(req, set(), set(), AVAILABLE)
-        self.assertFalse(d.is_installed(d.tools()['vscode'], 'flatpak', {'code'}, set()))
-        self.assertTrue(d.is_installed(d.tools()['vscode'], 'flatpak', set(), {'com.visualstudio.code'}))
-
-    def test_aur_explicit_opt_in_and_official_never_substituted(self):
-        with self.assertRaisesRegex(ValueError, 'Unavailable official'):
+    def test_missing_package_is_never_substituted(self):
+        with self.assertRaisesRegex(ValueError, 'not in your package lists'):
             d.plan(request('redis'), set(), set(), {})
-        req = request('redis'); req['sources']['redis'] = 'aur'
-        with self.assertRaisesRegex(ValueError, 'AUR is disabled'):
-            d.plan(req, set(), set(), AVAILABLE)
-        req['allow_aur'] = True
-        plan = d.plan(req, set(), set(), AVAILABLE)
-        self.assertEqual(plan['selected'], ['git', 'build', 'redis'])
-        self.assertEqual(plan['steps'][0]['package'], 'redis')
-        self.assertNotIn('valkey', str(plan))
 
-    def test_rustup_conflict_preserves_distribution_rust(self):
-        with self.assertRaisesRegex(ValueError, 'Existing Rust will not be replaced'):
-            d.plan(request('rust'), {'rust'}, set(), AVAILABLE)
-        with patch.object(d, 'query', return_value=(1, '', 'no stable toolchain')):
-            plan = d.plan(request('rust'), {'rustup'}, set(), AVAILABLE)
-            self.assertEqual(plan['targets'], [])
-            self.assertIn(['rustup', 'toolchain', 'install', 'stable', '--profile', 'minimal'], plan['operations'])
+    def test_either_rust_package_counts(self):
+        self.assertEqual(d.plan(request('rust'), set(), set(), AVAILABLE)['targets'], ['dev-lang/rust-bin'])
+        self.assertEqual(d.plan(request('rust'), set(), set(), {'dev-lang/rust': 'ready'})['targets'], ['dev-lang/rust'])
+        for name in ['dev-lang/rust', 'dev-lang/rust-bin']:
+            self.assertEqual(d.plan(request('rust'), {name}, set(), AVAILABLE)['targets'], [])
 
-    def test_upstream_codex_is_explicit_and_adds_node(self):
+    def test_codex_sources(self):
         plan = d.plan(request('codex'), set(), set(), AVAILABLE)
-        self.assertEqual(plan['targets'], ['extra/openai-codex'])
-        self.assertEqual(plan['steps'], [])
-        req = request('codex'); req['sources']['codex'] = 'upstream'
-        plan = d.plan(req, set(), set(), AVAILABLE)
         self.assertEqual(plan['selected'], ['node', 'codex'])
+        self.assertEqual(plan['targets'], ['net-libs/nodejs'])
         self.assertIn('--ignore-scripts', plan['operations'][-1])
         self.assertNotIn('sudo', str(plan))
+        req = request('codex'); req['sources']['codex'] = 'official'
+        self.assertEqual(d.plan(req, set(), set(), AVAILABLE)['targets'], ['dev-util/codex'])
 
     def test_invalid_empty_and_unsupported_source_requests(self):
         for req in [request(), request('--root=/tmp'), request('missing'), {'selected': 'git'}, {'selected': [4]}, {'selected': ['git'], 'sources': {'git': 'shell'}}]:
@@ -104,16 +96,6 @@ class PlanningTests(unittest.TestCase):
         manifest['tools'][0]['requires'] = ['git']
         with patch.object(d, 'MANIFEST', manifest), self.assertRaisesRegex(ValueError, 'Cyclic'):
             d.expand(['git'])
-
-    def test_native_preflight_exact_metadata_and_conflict(self):
-        with patch.object(d, 'query', side_effect=[(0, 'Name : git\nConflicts With : None\n', ''), (0, 'extra/git 1.0\n', '')]):
-            self.assertIn('extra/git', d.native_preflight(['extra/git'], set()))
-        with patch.object(d, 'query', side_effect=[(0, 'Name : rustup\nConflicts With : rust\n', ''), (0, '', '')]), self.assertRaisesRegex(RuntimeError, 'conflicts with installed'):
-            d.native_preflight(['extra/rustup'], {'rust'})
-        with patch.object(d, 'query', return_value=(1, '', 'signature error')), self.assertRaisesRegex(RuntimeError, 'metadata'):
-            d.native_preflight(['extra/git'], set())
-        with patch.object(d, 'query', side_effect=[(0, 'Name : git\nConflicts With : None\n', ''), (1, '', 'dependency broken')]), self.assertRaisesRegex(RuntimeError, 'Dependency resolution failed'):
-            d.native_preflight(['extra/git'], set())
 
     def test_manifest_injection_and_invalid_package(self):
         manifest = json.loads(json.dumps(d.MANIFEST)); manifest['tools'][0]['packages'] = ['--root=/tmp']
@@ -134,22 +116,22 @@ class IntegrationTests(unittest.TestCase):
             def run(self, args):
                 commands.append(args)
                 if fail:
-                    installed.add('git')
+                    installed.add(GIT)
                     raise RuntimeError('fixture transaction failed')
-                if '/usr/bin/pacman' in args:
-                    installed.update(value.split('/')[-1] for value in args[args.index('--') + 1:])
+                if '/usr/bin/emerge' in args:
+                    installed.update(args[args.index('--noreplace') + 1:])
                 elif args[:2] == ['flatpak', 'install']:
                     apps.add(args[-1])
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XDG_RUNTIME_DIR=directory), patch.object(d, 'Session', Session), patch.object(d, 'installed', side_effect=lambda: (installed.copy(), apps.copy())), patch.object(d, 'availability', return_value=AVAILABLE), patch.object(d, 'native_preflight', return_value='resolved dependencies'), patch.object(d, 'emit', side_effect=lambda **event: events.append(event)), patch.object(Path, 'read_text', return_value='ID=arch'):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XDG_RUNTIME_DIR=directory), patch.object(d, 'Session', Session), patch.object(d, 'installed', side_effect=lambda: (installed.copy(), apps.copy())), patch.object(d, 'availability', return_value=AVAILABLE), patch.object(core, 'preflight'), patch.object(runtime, 'emit'), patch.object(portage_easy, 'pretend', return_value=planned()), patch.object(d, 'emit', side_effect=lambda **event: events.append(event)), patch.object(Path, 'read_text', return_value='ID=gentoo'):
             yield installed, apps, events, commands, permissions
 
     def test_full_install_review_and_repeat_skips(self):
         req = request('git')
         with self.environment(req) as (native, flat, events, commands, permissions):
             d.main('install', req)
-            self.assertEqual(commands, [['pkexec', '--disable-internal-agent', '/usr/bin/pacman', '-S', '--needed', '--', 'extra/git', 'extra/git-lfs']])
-            self.assertIn('extra/git-lfs', permissions[0])
-            self.assertFalse(any('-Sy' == value or '--noconfirm' == value for value in commands[0]))
+            self.assertEqual(commands, [emerge(GIT, LFS)])
+            self.assertIn(LFS, permissions[0])
+            self.assertIn('--ask', commands[0])
             self.assertTrue(any('completed' in event for event in events))
             commands.clear(); d.main('install', req); self.assertEqual(commands, [])
 
@@ -164,21 +146,21 @@ class IntegrationTests(unittest.TestCase):
         req = request('git')
         with self.environment(req, fail=True) as (native, _, events, commands, _):
             with self.assertRaisesRegex(RuntimeError, 'fixture transaction'): d.main('install', req)
-            self.assertIn('git', native)
+            self.assertIn(GIT, native)
             self.assertIn({'tool_status': {'id': 'git', 'state': 'Failed'}}, events)
-        with self.environment(req, native={'git'}) as (_, _, _, commands, _):
+        with self.environment(req, native={GIT}) as (_, _, _, commands, _):
             d.main('install', req)
-            self.assertEqual(commands[0][-1], 'extra/git-lfs')
-            self.assertNotIn('extra/git', commands[0])
+            self.assertEqual(commands[0][-1], LFS)
+            self.assertNotIn(GIT, commands[0])
 
     def test_native_finishes_before_flatpak(self):
-        req = request('vscode')
+        req = request('vscode'); req['sources']['vscode'] = 'flatpak'
         with self.environment(req) as (_, _, _, commands, permissions):
             def q(*args):
                 if args[:2] == ('flatpak', 'remotes'): return 0, 'flathub\thttps://dl.flathub.org/repo/\n', ''
                 return 0, 'Microsoft Visual Studio Code', ''
             with patch.object(d, 'query', side_effect=q): d.main('install', req)
-            self.assertEqual(commands[0][-1], 'extra/flatpak')
+            self.assertEqual(commands[0][-1], FLATPAK)
             self.assertEqual(commands[1], ['flatpak', 'install', '--user', 'flathub', 'com.visualstudio.code'])
             self.assertEqual(len(commands), 2)
 
@@ -205,16 +187,6 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(session.consent.call_count, 2)
         self.assertEqual(session.run.call_args_list[0].args[0], ['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub', 'https://dl.flathub.org/repo/flathub.flatpakrepo'])
 
-    def test_rust_existing_default_preserved_and_missing_toolchain_approved(self):
-        session = unittest.mock.Mock()
-        with patch.object(d, 'query', side_effect=[(0, 'stable-x86_64-unknown-linux-gnu\nnightly-x86_64-unknown-linux-gnu (default)', ''), (0, 'rustc 1.0', '')]), patch.object(d, 'emit'):
-            d.rust_toolchain(session)
-        session.run.assert_not_called()
-        with patch.object(d, 'query', side_effect=[(0, '', ''), (0, 'rustc 1.0', '')]), patch.object(d, 'emit'):
-            d.rust_toolchain(session)
-        self.assertEqual(session.run.call_args.args[0], ['rustup', 'toolchain', 'install', 'stable', '--profile', 'minimal'])
-        self.assertNotIn('default', str(session.run.call_args))
-
     def test_npm_pins_version_disables_scripts_and_rejects_invalid_metadata(self):
         session = unittest.mock.Mock()
         metadata = json.dumps({'name': '@openai/codex', 'version': '1.2.3', 'dist.integrity': 'sha512-example'})
@@ -234,7 +206,7 @@ class IntegrationTests(unittest.TestCase):
     def test_readiness_versions_toolkits_editors_and_missing_dependencies(self):
         events = []
         with patch.object(d, 'query', return_value=(0, 'fixture version 1.0', '')), patch.object(d, 'emit', side_effect=lambda **event: events.append(event)):
-            d.report({'git', 'git-lfs', 'gtk4', 'libadwaita'}, {'com.visualstudio.code'}, {})
+            d.report({GIT, LFS, 'gui-libs/gtk', 'gui-libs/libadwaita'}, {'com.visualstudio.code'}, {'vscode': 'flatpak'})
         text = ''.join(e.get('log', '') for e in events)
         for word in ['GCC', 'Python', 'Rust', 'Go', 'Node.js', 'Docker', 'Podman', 'Neovim', 'GTK4/libadwaita: installed', 'Missing essential development dependencies:']:
             self.assertIn(word, text)
@@ -246,113 +218,19 @@ class IntegrationTests(unittest.TestCase):
             d.report(set(), set(), {'codex': 'upstream'})
         report = next(e for e in events if 'readiness_report' in e)
         self.assertIn('Codex: fixture 1.0', report['readiness_report'])
-        self.assertIn('base-devel', report['missing_dependencies'])
+        self.assertIn('dev-build/make', report['missing_dependencies'])
         self.assertEqual(report['readiness_report'], ''.join(e.get('log', '') for e in events))
         self.assertTrue(any(call.args == (str(d.PREFIX / 'node_modules/.bin/codex'), '--version') for call in probe.call_args_list))
 
     def test_cancellation_after_native_stage_prevents_flatpak(self):
-        req = request('vscode')
+        req = request('vscode'); req['sources']['vscode'] = 'flatpak'
         with self.environment(req) as (native, _, events, commands, _):
             with patch.object(d.Session, 'checkpoint', side_effect=[None, None, RuntimeError('cancelled between stages')]):
                 with self.assertRaisesRegex(RuntimeError, 'cancelled'):
                     d.main('install', req)
             self.assertEqual(len(commands), 1)
-            self.assertIn('flatpak', native)
+            self.assertIn(FLATPAK, native)
             self.assertIn({'failed': ['vscode']}, events)
-
-    def test_conflict_probe_failure_is_not_interpreted_as_safe(self):
-        with patch.object(d, 'query', return_value=(1, '', 'database error')), self.assertRaisesRegex(RuntimeError, 'Cannot verify'):
-            d.conflict_present('rust')
-        with patch.object(d, 'query', return_value=(127, 'rust\n', '')):
-            self.assertFalse(d.conflict_present('rust'))
-
-
-class AurTests(unittest.TestCase):
-    def run_fixture(self, action=None):
-        commit = 'a' * 40
-        root_holder, commands, reviews = [], [], []
-        def run(args):
-            commands.append(args)
-            if 'clone' in args:
-                root = Path(args[-1]); root.mkdir(); root_holder.append(root)
-                (root / 'PKGBUILD').write_text('pkgname=redis\npkgver=1\n')
-                (root / '.SRCINFO').write_text('pkgbase = redis\n\tpkgname = redis\n')
-            if args[0] == 'makepkg':
-                (root_holder[0] / 'redis.pkg.tar.zst').write_text('fixture archive, not a real package')
-        def consent(text):
-            reviews.append(text)
-            if action: action(root_holder[0], text)
-        def query(*args):
-            if 'rev-parse' in args: return 0, commit + '\n', ''
-            if 'ls-files' in args: return 0, 'PKGBUILD\n.SRCINFO\n', ''
-            if args[0] == 'makepkg': return 0, str(root_holder[0] / 'redis.pkg.tar.zst'), ''
-            if args[:2] == ('pacman', '-Qp'): return 0, 'redis 1.0', ''
-            return 0, '', ''
-        session = unittest.mock.Mock(); session.run.side_effect = run; session.consent.side_effect = consent
-        return commit, session, query, commands, reviews
-
-    def test_aur_review_precedes_build_and_root_archive_install(self):
-        commit, session, query, commands, reviews = self.run_fixture()
-        with patch.object(d, 'query', side_effect=query), patch.object(d, 'availability', return_value={}), patch.object(os, 'geteuid', return_value=1000):
-            d.aur_install(session, 'redis', commit)
-        self.assertIn('PKGBUILD', reviews[0]); self.assertIn('Revision: ' + commit, reviews[0])
-        self.assertEqual(commands[1], ['makepkg', '--nodeps', '--cleanbuild'])
-        self.assertEqual(commands[2][:6], ['pkexec', '--disable-internal-agent', '/usr/bin/pacman', '-U', '--needed', '--'])
-        self.assertTrue(commands[2][6].endswith('redis.pkg.tar.zst'))
-        self.assertEqual(len(commands), 3)
-
-    def test_changed_review_files_abort_before_build(self):
-        def tamper(root, text):
-            if 'Run the reviewed build' in text: (root / 'PKGBUILD').write_text('changed after review')
-        commit, session, query, commands, reviews = self.run_fixture(tamper)
-        with patch.object(d, 'query', side_effect=query), patch.object(d, 'availability', return_value={}), patch.object(os, 'geteuid', return_value=1000), self.assertRaisesRegex(RuntimeError, 'changed after review'):
-            d.aur_install(session, 'redis', commit)
-        self.assertEqual(len(commands), 1)
-
-    def test_aur_missing_or_changed_repository_and_root_build_refused(self):
-        with patch.object(d, 'query', return_value=(1, '', 'not found')), patch.object(d.shutil, 'which', return_value='/usr/bin/git'), self.assertRaisesRegex(RuntimeError, 'Cannot verify AUR'):
-            d.aur_preflight('redis')
-        with patch.object(os, 'geteuid', return_value=0), self.assertRaisesRegex(RuntimeError, 'normal desktop user'):
-            d.aur_install(unittest.mock.Mock(), 'redis', 'a' * 40)
-        commit, session, query, commands, reviews = self.run_fixture()
-        with patch.object(d, 'query', return_value=(0, 'b' * 40, '')), patch.object(os, 'geteuid', return_value=1000), self.assertRaisesRegex(RuntimeError, 'changed since planning'):
-            d.aur_install(session, 'redis', commit)
-
-    def test_aur_dependency_unavailable_stops_before_build(self):
-        commit, session, original_query, commands, _ = self.run_fixture()
-        def query(*args):
-            if args[:2] == ('pacman', '-T'):
-                return 127, 'not-official>=1\n', ''
-            return original_query(*args)
-        with patch.object(d, 'query', side_effect=query), patch.object(d, 'srcinfo', return_value={'pkgname': ['redis'], 'depends': ['not-official>=1']}), patch.object(d, 'availability', return_value={}), patch.object(os, 'geteuid', return_value=1000), self.assertRaisesRegex(RuntimeError, 'unavailable officially'):
-            d.aur_install(session, 'redis', commit)
-        self.assertEqual(len(commands), 1)
-
-    def test_aur_dependency_query_errors_never_start_build_or_install(self):
-        for result in [(1, 'git\n', 'database failure'), (127, 'git\n', 'database failure'), (127, '', ''), (0, 'git\n', '')]:
-            with self.subTest(result=result):
-                commit, session, original_query, commands, _ = self.run_fixture()
-                def query(*args):
-                    if args[:2] == ('pacman', '-T'):
-                        return result
-                    return original_query(*args)
-                with patch.object(d, 'query', side_effect=query), patch.object(d, 'srcinfo', return_value={'pkgname': ['redis'], 'depends': ['git']}), patch.object(os, 'geteuid', return_value=1000), self.assertRaisesRegex(RuntimeError, 'Cannot inspect AUR dependencies'):
-                    d.aur_install(session, 'redis', commit)
-                self.assertEqual(len(commands), 1)
-
-    def test_aur_wrong_archive_identity_never_installs(self):
-        commit, session, original_query, commands, _ = self.run_fixture()
-        def query(*args):
-            if args[:2] == ('pacman', '-Qp'): return 0, 'unrelated-package 1.0', ''
-            return original_query(*args)
-        with patch.object(d, 'query', side_effect=query), patch.object(d, 'availability', return_value={}), patch.object(os, 'geteuid', return_value=1000), self.assertRaisesRegex(RuntimeError, 'identity differs'):
-            d.aur_install(session, 'redis', commit)
-        self.assertFalse(any('-U' in command for command in commands))
-
-    def test_aur_availability_on_system_without_git(self):
-        payload = json.dumps({'results': [{'Name': 'redis', 'PackageBase': 'redis'}]}).encode()
-        with patch.object(d.shutil, 'which', return_value=None), patch.object(d.urllib.request, 'urlopen', return_value=io.BytesIO(payload)):
-            self.assertIsNone(d.aur_preflight('redis'))
 
 
 if __name__ == '__main__':

@@ -34,7 +34,7 @@ mod tests {
     fn task_queries_and_exact_names() {
         assert_eq!(
             super::terms("video editor like premiere"),
-            ["kdenlive", "shotcut", "davinci-resolve"]
+            ["kdenlive", "shotcut"]
         );
         assert_eq!(super::terms("neovim"), ["neovim"]);
     }

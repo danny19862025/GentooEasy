@@ -9,6 +9,23 @@ use std::{
 };
 
 const SCRIPT: &str = include_str!("../../scripts/gaming.py");
+const HELPER: &str = include_str!("../../scripts/system-management.py");
+const PORTAGE: &str = include_str!("../../scripts/portage_easy.py");
+/// Loads the shared helpers, then the requested setup script.
+const BOOTSTRAP: &str = "import sys, types
+_sources, sys.argv[1:5] = sys.argv[1:5], []
+for _name, _text in zip(('management', 'portage_easy', 'gentooeasy_setup'), _sources):
+    _module = types.ModuleType(_name)
+    sys.modules[_name] = _module
+    exec(compile(_text, _name + '.py', 'exec'), _module.__dict__)
+exec(compile(_sources[3], 'setup.py', 'exec'))
+";
+
+fn command(script: &str) -> Command {
+    let mut command = Command::new("/usr/bin/python3");
+    command.args(["-I", "-u", "-c", BOOTSTRAP, HELPER, PORTAGE, SCRIPT, script]);
+    command
+}
 
 pub fn lock_directory() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
@@ -24,8 +41,8 @@ pub fn lock_directory() -> PathBuf {
 }
 
 pub fn catalog() -> Result<Vec<Value>, String> {
-    let out = Command::new("/usr/bin/python3")
-        .args(["-I", "-u", "-c", SCRIPT, "catalog"])
+    let out = command(SCRIPT)
+        .arg("catalog")
         .output()
         .map_err(|e| format!("Gaming requires Python 3: {e}"))?;
     let first = String::from_utf8_lossy(&out.stdout)
@@ -59,8 +76,8 @@ pub fn start_script(
     mode: &str,
     selected: &[String],
 ) -> Result<(Session, Receiver<Value>), String> {
-    let mut child = Command::new("/usr/bin/python3")
-        .args(["-I", "-u", "-c", script, mode])
+    let mut child = command(script)
+        .arg(mode)
         .args(selected)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

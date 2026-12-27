@@ -13,7 +13,7 @@ struct Choice {
 }
 type Active = Rc<RefCell<Option<gaming::backend::Session>>>;
 
-fn request(choices: &[Choice], aur: bool, selected: Option<Vec<String>>) -> serde_json::Value {
+fn request(choices: &[Choice], selected: Option<Vec<String>>) -> serde_json::Value {
     let selected = selected.unwrap_or_else(|| {
         choices
             .iter()
@@ -30,7 +30,7 @@ fn request(choices: &[Choice], aur: bool, selected: Option<Vec<String>>) -> serd
             )
         })
         .collect();
-    serde_json::json!({"selected": selected, "sources": sources, "allow_aur": aur})
+    serde_json::json!({"selected": selected, "sources": sources})
 }
 
 fn permission(
@@ -39,7 +39,7 @@ fn permission(
     active: Active,
     responses: gtk::Box,
 ) {
-    // Long transaction plans and AUR file reviews must be readable before approval.
+    // Long package plans must be readable before approval.
     let dialog = gtk::Window::builder()
         .title("Review developer setup operation")
         .modal(true)
@@ -145,11 +145,6 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::ScrolledWindow {
     selections.append(&all);
     selections.append(&none);
     controls.append(&selections);
-    let aur = gtk::CheckButton::with_label(
-        "Allow reviewed AUR builds (advanced; runs approved build code as your user)",
-    );
-    aur.set_widget_name("developer-allow-aur");
-    controls.append(&aur);
     let groups = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let mut choices = Vec::new();
     let mut categories: Vec<String> = Vec::new();
@@ -188,11 +183,10 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::ScrolledWindow {
             let mut source_labels = Vec::new();
             if !item["packages"].as_array().unwrap().is_empty() {
                 source_ids.push("official".into());
-                source_labels.push("Official Arch");
+                source_labels.push("Gentoo");
             }
             for (key, title) in [
                 ("flatpak", "Flathub (user)"),
-                ("aur", "AUR (review required)"),
                 ("upstream", "Upstream npm (user)"),
             ] {
                 if item[key].is_string() {
@@ -395,22 +389,9 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::ScrolledWindow {
             last.clone(),
             choices.clone(),
         );
-        let (
-            buttons,
-            controls,
-            aur,
-            status,
-            progress,
-            completed,
-            log,
-            logs,
-            responses,
-            cancel,
-            retry,
-        ) = (
+        let (buttons, controls, status, progress, completed, log, logs, responses, cancel, retry) = (
             buttons.clone(),
             controls.clone(),
-            aur.clone(),
             status.clone(),
             progress.clone(),
             completed.clone(),
@@ -424,7 +405,7 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::ScrolledWindow {
         let parent = parent.downgrade();
         button.connect_clicked(move |_| {
             if active.borrow().is_some() { return; }
-            let mut req = request(&choices, aur.is_active(), None);
+            let mut req = request(&choices, None);
             if retrying {
                 if let Some(previous) = last.borrow().as_ref() { req = previous.clone(); }
                 req["selected"] = serde_json::json!(*failed.borrow());
@@ -526,7 +507,6 @@ mod tests {
         let checks: Vec<_> = widgets
             .iter()
             .filter_map(|w| w.clone().downcast::<gtk::CheckButton>().ok())
-            .filter(|c| c.widget_name() != "developer-allow-aur")
             .collect();
         assert!(
             widgets

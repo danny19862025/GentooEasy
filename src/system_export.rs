@@ -7,7 +7,8 @@ fn quote(s: &str) -> String {
 fn packages(text: &str) -> Result<Vec<&str>, String> {
     text.lines()
         .map(|p| {
-            if valid_id(p) && !p.contains('/') {
+            let (name, repo) = p.split_once("::").unwrap_or((p, "gentoo"));
+            if valid_id(name) && valid_id(repo) && name.matches('/').count() == 1 {
                 Ok(p)
             } else {
                 Err("Invalid package name in system inventory".into())
@@ -40,14 +41,14 @@ pub fn render(
         .collect::<Vec<_>>()
         .join(" ");
     let mut script = format!(
-        "#!/usr/bin/env bash\n# Gentoo Easy system export. Review before running on Arch Linux.\n# Package versions follow the current repositories, not a version lock.\n# Foreign packages may need their original source if unavailable in the AUR.\n# Config Gist: {}\nset -euo pipefail\n[[ $EUID != 0 ]] || {{ printf 'Run as your desktop user, not root.\\n'; exit 1; }}\nread -r -p 'Install this package selection and restore its bundled configs? [y/N] ' answer\n[[ $answer == y || $answer == Y ]] || exit 0\nnative=({native})\nforeign=({foreign})\nsudo pacman -Syu --needed -- python git base-devel \"${{native[@]}}\"\n",
+        "#!/usr/bin/env bash\n# Gentoo Easy system export. Review before running on Gentoo Linux.\n# Package versions follow the current package lists, not a version lock.\n# Your own settings in /etc/portage are not included. Copy them first if you changed them.\n# Config Gist: {}\nset -euo pipefail\n[[ $EUID != 0 ]] || {{ printf 'Run as your desktop user, not root.\\n'; exit 1; }}\nread -r -p 'Install this package selection and restore its bundled configs? [y/N] ' answer\n[[ $answer == y || $answer == Y ]] || exit 0\nnative=({native})\nforeign=({foreign})\nsudo emaint sync --auto\nsudo emerge --ask --verbose --noreplace \"${{native[@]}}\"\n",
         if gist.is_empty() {
             "not published; configs are bundled below"
         } else {
             gist
         }
     );
-    script.push_str("if (( ${#foreign[@]} )); then\n  if command -v paru >/dev/null; then helper=paru; elif command -v yay >/dev/null; then helper=yay; else\n    build=$(mktemp -d); git clone -- https://aur.archlinux.org/paru.git \"$build/paru\"\n    ( cd -- \"$build/paru\"; cat PKGBUILD; read -r -p 'Build reviewed paru PKGBUILD? [y/N] ' answer; [[ $answer == y || $answer == Y ]] && makepkg -si )\n    helper=paru\n  fi\n  \"$helper\" -S --needed -- \"${foreign[@]}\"\nfi\n");
+    script.push_str("if (( ${#foreign[@]} )); then\n  sudo emerge --ask --noreplace app-eselect/eselect-repository dev-vcs/git\n  for package in \"${foreign[@]}\"; do\n    overlay=${package##*::}\n    if [[ \" $(portageq get_repos /) \" != *\" $overlay \"* ]]; then\n      read -r -p \"Add the overlay $overlay? Gentoo does not review it. [y/N] \" answer\n      [[ $answer == y || $answer == Y ]] || continue\n      sudo eselect repository enable \"$overlay\" && sudo emaint sync --repo \"$overlay\"\n    fi\n    sudo emerge --ask --verbose --noreplace \"$package\"\n  done\nfi\n");
     let apps = flatpaks["apps"]
         .as_array()
         .ok_or("Invalid Flatpak inventory")?;
@@ -55,7 +56,7 @@ pub fn render(
         .as_array()
         .ok_or("Invalid Flatpak remotes")?;
     if !apps.is_empty() {
-        script.push_str("sudo pacman -S --needed -- flatpak\n");
+        script.push_str("sudo emerge --ask --noreplace sys-apps/flatpak\n");
     }
     for remote in remotes {
         let scope = remote["scope"].as_str().ok_or("Missing remote scope")?;
@@ -96,11 +97,18 @@ pub fn render(
     Ok(script)
 }
 pub(crate) fn inventory(gist: &str) -> Result<String, String> {
-    let native = output("pacman", &["-Qqen"])?;
-    let foreign = match output("pacman", &["-Qqem"]) {
-        Err(e) if e.is_empty() => String::new(),
-        other => other?,
-    };
+    let installed = crate::management::portage(json!({"action":"portage-installed"}))?;
+    let (mut native, mut foreign) = (String::new(), String::new());
+    for row in installed.as_array().into_iter().flatten() {
+        let (Some(name), Some(repo)) = (row["name"].as_str(), row["repo"].as_str()) else {
+            continue;
+        };
+        if repo == "gentoo" {
+            native.push_str(&format!("{name}\n"));
+        } else if !repo.is_empty() {
+            foreign.push_str(&format!("{name}::{repo}\n"));
+        }
+    }
     let mut apps = vec![];
     let mut remotes = vec![];
     if available("flatpak") {
@@ -178,7 +186,7 @@ pub fn button(page: &gtk::Box, parent: &gtk::ApplicationWindow) {
     export.connect_clicked(move |_| { let Some(parent) = weak.upgrade() else { return; };
         let dialog = gtk::Dialog::builder().title("Export my system").transient_for(&parent).modal(true).default_width(620).build(); crate::about::follow_theme(&parent, dialog.upcast_ref());
         let body = dialog.content_area(); system_tools::margins(&body);
-        let note = label("Creates a reviewable script with explicit official and foreign packages, Flatpaks/remotes, and your currently applied configs. Config contents may contain private details. It recreates your selection using current packages; it does not clone disks, credentials, user files or exact package versions.", "subtitle"); note.set_wrap(true); body.append(&note);
+        let note = label("Creates a reviewable script with the Gentoo and overlay packages you chose, Flatpaks/remotes, and your currently applied configs. Config contents may contain private details. It recreates your selection using current packages; it does not clone disks, credentials, user files or exact package versions.", "subtitle"); note.set_wrap(true); body.append(&note);
         let publish = gtk::Button::with_label("Publish applied configs to GitHub…"); let weak = parent.downgrade(); publish.connect_clicked(move |_| { if let Some(parent) = weak.upgrade() { configs::publish_system_configs(&parent); } }); body.append(&publish);
         let gist = gtk::Entry::builder().placeholder_text("Optional Gist URL from your published configs").build(); body.append(&gist);
         let status = label("Bundled configs make the script portable even without a published Gist.", "subtitle"); status.set_wrap(true); body.append(&status);
@@ -210,7 +218,7 @@ mod tests {
             ["io.example.App/x86_64/test", "org.other/x86_64/stable"]
         );
         let script = render(
-            "bash\n",
+            "app-shells/bash\n",
             "",
             &json!({"apps":apps,"remotes":remotes}),
             &json!({"id":"x","files":[]}),
@@ -224,14 +232,14 @@ mod tests {
     fn export_escapes_data_and_is_valid_bash() {
         let plan = json!({"files":[{"path":"fish/config.fish","bytes":[36,40,41]}]});
         let text = render(
-            "fish\nkitty\n",
-            "example-bin\n",
+            "app-shells/fish\nx11-terms/kitty\n",
+            "app-misc/example::guru\n",
             &json!({"apps":[],"remotes":[]}),
             &plan,
             "",
         )
         .unwrap();
-        assert!(text.contains("native=('fish' 'kitty')"));
+        assert!(text.contains("native=('app-shells/fish' 'x11-terms/kitty')"));
         let mut child = Command::new("bash")
             .arg("-n")
             .stdin(Stdio::piped())
@@ -244,7 +252,16 @@ mod tests {
             .write_all(text.as_bytes())
             .unwrap();
         assert!(child.wait().unwrap().success());
-        assert!(render("--root\n", "", &json!({"apps":[],"remotes":[]}), &plan, "").is_err());
+        assert!(
+            render(
+                "--root/x\n",
+                "",
+                &json!({"apps":[],"remotes":[]}),
+                &plan,
+                ""
+            )
+            .is_err()
+        );
     }
     #[test]
     fn bundled_config_payload_bypasses_environment_argument_limits() {
@@ -258,7 +275,14 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let data = vec![b'a'; 200_000];
         let plan = json!({"files":[{"path":"large/config","bytes":data}]});
-        let script = render("fish", "", &json!({"apps":[],"remotes":[]}), &plan, "").unwrap();
+        let script = render(
+            "app-shells/fish",
+            "",
+            &json!({"apps":[],"remotes":[]}),
+            &plan,
+            "",
+        )
+        .unwrap();
         let python = script
             .split("python3 - <<'GENTOOEASY_CONFIG_RESTORE'\n")
             .nth(1)

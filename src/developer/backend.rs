@@ -4,15 +4,13 @@ use serde_json::Value;
 use std::sync::mpsc::Receiver;
 const MANIFEST: &str = include_str!("../../data/developer-tools.json");
 const SCRIPT: &str = include_str!("../../scripts/developer.py");
-const RUNTIME: &str = include_str!("../../scripts/gaming.py");
 
 pub fn catalog() -> Value {
     serde_json::from_str(MANIFEST).expect("bundled developer manifest")
 }
 fn source() -> String {
     format!(
-        "import types, sys, json\n_runtime = types.ModuleType('gentooeasy_setup')\nexec({}, _runtime.__dict__)\nsys.modules['gentooeasy_setup'] = _runtime\nMANIFEST = json.loads({})\n{}",
-        serde_json::to_string(RUNTIME).expect("runtime string"),
+        "import json\nMANIFEST = json.loads({})\n{}",
         serde_json::to_string(MANIFEST).expect("manifest string"),
         SCRIPT
     )

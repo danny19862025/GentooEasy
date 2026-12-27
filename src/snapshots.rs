@@ -153,7 +153,7 @@ fn add(choices: &Choices, list: &gtk::Box, path: PathBuf) {
 const INSTRUCTIONS: &str = "Create a snapshot for another computer
 
 1. Close the apps whose files you want to back up.
-2. Leave ‘Include installed app lists…’ ticked to include the Arch Linux app installer and managed configs.
+2. Leave ‘Include installed app lists…’ ticked to include the Gentoo Linux app installer and managed configs.
 3. Tick the files and folders to copy. Use Add files… or Add folder… for other locations inside your home folder. Added paths must also be ticked.
 4. For custom/local apps, include Projects, .local/bin, .local/share/applications and their settings/data. Include .config for settings and .var/app for Flatpak data. Only select folders you need.
 5. Click Create snapshot / backup ZIP… and save it somewhere outside all selected folders, such as a USB drive or an unselected Downloads folder.
@@ -169,7 +169,7 @@ Restore using Gentoo Easy
 2. Click Verify & unpack backup… and choose your ZIP.
 3. Choose a parent folder. Gentoo Easy creates a new gentooeasy-restored-… folder there, verifies the file checksums and unpacks the backup.
 4. Open that new folder in your file manager. Review home/ and copy the files you want into your home folder. Back up current files before replacing them.
-5. On another Arch Linux computer, review my-system.sh, open a terminal in the unpacked folder and run: bash my-system.sh
+5. On another Gentoo Linux computer, review my-system.sh, open a terminal in the unpacked folder and run: bash my-system.sh
 6. Follow the password, package and build-review prompts. Custom apps may need rebuilding or their original dependencies. Restart restored apps afterward.
 
 Restore without Gentoo Easy
@@ -254,7 +254,7 @@ pub(crate) fn dialog(parent: &gtk::ApplicationWindow) {
     note.set_wrap(true);
     body.append(&note);
     let apps = gtk::CheckButton::with_label(
-        "Include installed app lists, managed configs and my-system.sh installer (Arch Linux)",
+        "Include installed app lists, managed configs and my-system.sh installer (Gentoo Linux)",
     );
     apps.set_widget_name("snapshot-include-apps");
     apps.set_active(true);

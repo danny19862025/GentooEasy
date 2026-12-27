@@ -312,7 +312,7 @@ pub fn page() -> gtk::Box {
     title.set_xalign(0.0);
     body.append(&title);
     let note = gtk::Label::new(Some(
-        "Ask about Arch Linux packages, gaming setup, or an error. Replies can suggest commands; Gentoo Easy never runs them from chat.",
+        "Ask about Gentoo Linux packages, gaming setup, or an error. Replies can suggest commands; Gentoo Easy never runs them from chat.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);

@@ -4,15 +4,22 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('management', ROOT / 'scripts/system-management.py')
 m = importlib.util.module_from_spec(spec)
+sys.modules['management'] = m
 spec.loader.exec_module(m)
+spec = importlib.util.spec_from_file_location('portage_easy', ROOT / 'scripts/portage_easy.py')
+portage_easy = importlib.util.module_from_spec(spec)
+sys.modules['portage_easy'] = portage_easy
+spec.loader.exec_module(portage_easy)
 
 
 class ManagementTests(unittest.TestCase):
@@ -55,65 +62,35 @@ class ManagementTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaises(m.OperationError):
                     m.destination(value)
 
-    def test_update_plan_and_partial_upgrade_prevention(self):
-        calls = []
-        def fake(args, **kwargs):
-            calls.append(args)
-            return 'linux 6.1 -> 6.2\nmesa 1 -> 2'
-        plan = m.update_plan(fake)
-        self.assertEqual(plan['transaction'], ['sudo', 'pacman', '-Syu'])
-        self.assertEqual(plan['critical_or_reboot_review'], ['linux', 'mesa'])
-        self.assertEqual(calls, [['checkupdates']])
-        for value in ['linux ???', '--root=/ 1 -> 2', 'foo;touch 1 -> 2']:
-            with self.assertRaises(m.OperationError):
-                m.parse_updates(value)
+    def test_update_report_shows_changes_problems_and_failures(self):
+        plan = {'packages': [{'name': 'media-libs/mesa-2', 'binary': True, 'action': 'Update'}, {'name': 'app-misc/x-1', 'binary': False, 'action': 'Rebuild'}],
+                'changes': {'package.use': ['media-libs/mesa vulkan']}, 'reasons': {}, 'problems': ['Conflict.'], 'download': '3 MiB', 'output': 'raw portage text'}
+        with patch.object(m, 'preflight', side_effect=m.OperationError('emerge is running')), patch.object(portage_easy, 'preview', return_value=plan) as preview, \
+                patch.object(portage_easy, 'config_report', return_value=''), patch.object(portage_easy, 'news', return_value=''), patch.object(m, 'optional', return_value=''):
+            text = m.updates()
+            for part in ['Not ready: emerge is running', '1 ready-made, 1 built on this computer', 'Update: media-libs/mesa-2', 'media-libs/mesa vulkan', 'Conflict.', 'raw portage text']:
+                self.assertIn(part, text)
+            preview.side_effect = m.OperationError('network failed')
+            self.assertIn('Preview unavailable: network failed', m.updates())
 
-    def test_missing_checkupdates_uses_labelled_cached_preview(self):
-        calls = []
-        def fake(args, **kwargs):
-            calls.append((args, kwargs))
-            if args == ['checkupdates']:
-                try:
-                    raise FileNotFoundError('checkupdates')
-                except FileNotFoundError as error:
-                    raise m.OperationError('checkupdates unavailable') from error
-            return 'linux 6.1 -> 6.2'
-        plan = m.update_plan(fake)
-        self.assertIn('may be stale', plan['preview_source'])
-        self.assertIn('empty list does not mean', plan['warning'])
-        self.assertEqual(plan['official'][0]['package'], 'linux')
-        self.assertEqual(calls, [(['checkupdates'], {'accepted': (0, 2)}),
-                                 (['pacman', '-Qu'], {'accepted': (0, 1)})])
-        self.assertEqual(plan['transaction'], ['sudo', 'pacman', '-Syu'])
+    def test_running_package_tools_and_disk_space(self):
+        def running(line):
+            return lambda _: 'init\n' + line + '\n'
+        for line, name in [('/usr/bin/python3.14 /usr/lib/python-exec/python3.14/emerge --sync', 'emerge'), ('/usr/libexec/packagekitd', 'packagekitd')]:
+            with self.assertRaisesRegex(m.OperationError, name):
+                m.preflight(10**12, running(line))
+        self.assertEqual(m.preflight(10**12, running('nano --view emerge.log')), 'Ready')
+        with self.assertRaisesRegex(m.OperationError, '2 GiB'):
+            m.preflight(10, running('x'))
+        self.assertIn('may not fit', m.preflight(5 * 1024**3, running('x')))
+        with patch.object(m.shutil, 'which', return_value=None), self.assertRaisesRegex(m.OperationError, 'needs a Gentoo system'):
+            m.preflight(10**12, running('x'))
 
-    def test_update_preview_errors_do_not_silently_fall_back(self):
-        for message in ['network failed', 'database broken', 'Cancelled or timed out']:
-            with self.subTest(message=message):
-                runner = unittest.mock.Mock(side_effect=m.OperationError(message))
-                with self.assertRaisesRegex(m.OperationError, message):
-                    m.update_plan(runner)
-                runner.assert_called_once_with(['checkupdates'], accepted=(0, 2))
-
-    def test_lock_process_disk_and_database_errors(self):
+    def test_installed_names_drop_versions(self):
         with tempfile.TemporaryDirectory() as folder:
-            lock = Path(folder) / 'db.lck'
-            lock.touch()
-            with self.assertRaisesRegex(m.OperationError, 'lock exists'):
-                m.preflight(lock, 10**10, lambda _: '')
-            self.assertTrue(lock.exists())
-            lock.unlink()
-            with self.assertRaisesRegex(m.OperationError, 'Another package'):
-                m.preflight(lock, 10**10, lambda _: 'pacman\n')
-            with self.assertRaisesRegex(m.OperationError, '2 GiB'):
-                m.preflight(lock, 10, lambda _: '')
-            with self.assertRaisesRegex(m.OperationError, 'repositories'):
-                m.preflight(lock, 10**10, lambda _: '')
-            def broken(args):
-                if args == ['pacman', '-Dk']:
-                    raise m.OperationError('database broken')
-                return 'core' if args[0] == 'pacman-conf' else ''
-            with self.assertRaisesRegex(m.OperationError, 'database broken'):
-                m.preflight(lock, 10**10, broken)
+            for path in ['media-fonts/font-adobe-100dpi-1.0.4', 'x11-libs/gtk+-3.24.50-r2', 'x11-libs/gtk+-2.0', 'a/-MERGING-b-1', 'dev-lang/python-3.14.0_rc1']:
+                (Path(folder) / path).mkdir(parents=True)
+            self.assertEqual(m.installed_names(Path(folder)), ['dev-lang/python', 'media-fonts/font-adobe-100dpi', 'x11-libs/gtk+'])
 
     def test_pci_parser_separates_graphics_from_cpu_and_network(self):
         pci = '00:00.0 Host bridge: Intel CPU\n00:02.0 VGA compatible controller: AMD GPU\n\tKernel driver in use: amdgpu\n01:00.0 Network controller: Intel WiFi\n'
@@ -123,13 +100,14 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(m.graphics_devices('malformed output'), '')
 
     def test_driver_advice_requires_vendor_and_repository_evidence(self):
-        self.assertIn('Review vulkan-radeon', m.driver_advice('AMD VGA', [], ['vulkan-radeon']))
-        self.assertNotIn('Review vulkan-radeon', m.driver_advice('Intel VGA', [], ['vulkan-radeon']))
-        self.assertNotIn('Review mesa:', m.driver_advice('Intel VGA', ['mesa'], ['mesa']))
-        report = m.driver_advice('NVIDIA VGA', ['nvidia-dkms', 'linux', 'linux-lts', 'linux-headers'], [])
-        self.assertIn('Missing linux-lts-headers', report)
-        self.assertNotIn('Missing linux-headers', report)
-        self.assertIn('Secure Boot', report)
+        firmware = 'sys-kernel/linux-firmware'
+        self.assertIn('AMD: consider adding radeonsi', m.driver_advice('AMD VGA', ['media-libs/mesa', firmware], 'amdgpu'))
+        intel = m.driver_advice('Intel VGA', ['media-libs/mesa', firmware], 'intel')
+        for word in ['AMD', 'consider', 'not installed']:
+            self.assertNotIn(word, intel)
+        report = m.driver_advice('NVIDIA VGA', ['x11-drivers/nvidia-drivers'], 'nvidia')
+        for part in ['@module-rebuild', 'Secure Boot', 'linux-firmware is not installed']:
+            self.assertIn(part, report)
 
     def test_missing_utilities_network_failure_timeout_and_cancel(self):
         with self.assertRaisesRegex(m.OperationError, 'unavailable'):
@@ -157,36 +135,6 @@ class ManagementTests(unittest.TestCase):
         with patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'snapshot_context', return_value=({'fstype': 'btrfs'}, 'snapper')), patch.object(m, 'run', side_effect=m.OperationError('sudo denied')):
             with self.assertRaisesRegex(m.OperationError, 'sudo denied'):
                 m.dispatch({'action': 'snapshot'}, interactive=True)
-
-    def test_official_update_rechecks_and_stops_on_snapshot_failure(self):
-        with patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'preflight') as preflight, patch.object(m, 'update_plan', return_value={}), patch('builtins.input', side_effect=AssertionError('Official updates must not request typed approval')), patch.object(m, 'run', return_value='') as run:
-            m.dispatch({'action': 'official'}, interactive=True)
-            self.assertEqual(preflight.call_count, 2)
-            run.assert_called_once_with(['sudo', 'pacman', '-Syu'], interactive=True)
-        with patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'preflight'), patch.object(m, 'update_plan', return_value={}), patch('builtins.input', side_effect=AssertionError('Official updates must not request typed approval')), patch.object(m, 'snapshot_context', return_value=({}, 'conflict')), patch.object(m, 'run') as run:
-            with self.assertRaises(m.OperationError):
-                m.dispatch({'action': 'official', 'snapshot': 'snapper'}, interactive=True)
-            run.assert_not_called()
-
-    def test_system_update_runs_installed_aur_helper_after_pacman(self):
-        for available, expected in [({'paru', 'yay'}, 'paru'), ({'yay'}, 'yay'), (set(), None)]:
-            with self.subTest(available=available), patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'preflight'), patch.object(m, 'update_plan', return_value={}), patch.object(m.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name if name in available else None), patch.object(m, 'run', return_value='') as runner:
-                result = m.dispatch({'action': 'official', 'aur': True}, interactive=True)
-                expected_calls = [unittest.mock.call(['sudo', 'pacman', '-Syu'], interactive=True)]
-                if expected:
-                    expected_calls.append(unittest.mock.call([expected, '-Sua'], interactive=True))
-                    self.assertIn('Official and AUR upgrades completed', result)
-                else:
-                    self.assertIn('AUR updates skipped', result)
-                self.assertEqual(runner.call_args_list, expected_calls)
-
-    def test_system_update_stops_after_failed_pacman_and_reports_aur_failure(self):
-        for results, message, count in [([m.OperationError('pacman failed')], 'pacman failed', 1),
-                                        (['', m.OperationError('helper failed')], 'Official full upgrade completed, but AUR updates failed', 2)]:
-            with self.subTest(message=message), patch.object(m.os, 'geteuid', return_value=1000), patch.object(m, 'preflight'), patch.object(m, 'update_plan', return_value={}), patch.object(m.shutil, 'which', return_value='/usr/bin/yay'), patch.object(m, 'run', side_effect=results) as runner:
-                with self.assertRaisesRegex(m.OperationError, message):
-                    m.dispatch({'action': 'official', 'aur': True}, interactive=True)
-                self.assertEqual(runner.call_count, count)
 
     def test_persistent_failures_and_interrupted_state(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(m, 'state_dir', return_value=Path(folder)), patch.object(m, 'dispatch', side_effect=m.OperationError('network failed')):

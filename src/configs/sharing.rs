@@ -216,10 +216,8 @@ pub(super) fn export_dialog(parent: &gtk::ApplicationWindow, plan: Plan) {
     connection.append(&sign_in);
     let install = gtk::Button::with_label("Install GitHub CLI");
     install.connect_clicked(move |_| {
-        let _ = super::super::terminal(
-            ["sudo", "pacman", "-Syu", "--needed", "github-cli"]
-                .map(str::to_owned)
-                .to_vec(),
+        let _ = crate::management::launch(
+            serde_json::json!({"action":"portage-install", "packages":["dev-util/github-cli"]}),
         );
     });
     install.set_visible(!(super::super::available("gh") || gh_program().is_file()));

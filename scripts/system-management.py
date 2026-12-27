@@ -23,7 +23,7 @@ class OperationError(Exception):
     pass
 
 
-def run(args, cancel=None, timeout=45, accepted=(0,), interactive=False):
+def run(args, cancel=None, timeout=45, accepted=(0,), interactive=False, merge=False):
     """Bounded diagnostics; atomic terminal transactions deliberately cannot be cancelled."""
     if cancel is not None and cancel.is_set():
         raise OperationError('Cancelled before command started')
@@ -31,7 +31,7 @@ def run(args, cancel=None, timeout=45, accepted=(0,), interactive=False):
         if interactive:
             return run_terminal(args, accepted)
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+            child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stdout if merge else stderr,
                                      env={**os.environ, 'LC_ALL': 'C'})
             started = time.monotonic()
             while child.poll() is None:
@@ -60,7 +60,7 @@ def run(args, cancel=None, timeout=45, accepted=(0,), interactive=False):
 
 
 def run_terminal(args, accepted):
-    # A terminal output descriptor lets pacman render and flush progress bars.
+    # A terminal output descriptor lets tools render and flush progress bars.
     # Keep stdin and the controlling terminal inherited: never relay or log
     # keyboard input, including sudo passwords and transaction responses.
     master, slave = os.openpty()
@@ -163,7 +163,7 @@ def snapshot_unavailable(fs, backend):
                'or install Timeshift and set it up in BTRFS mode.')
     else:
         how = (f'Your root filesystem is {fstype}, which has no built-in snapshots. Install Timeshift '
-               '(sudo pacman -S timeshift), open it once and set it up in RSYNC mode with a backup drive.')
+               '(search for it in Software Centre; it comes from the GURU overlay), open it once and set it up in RSYNC mode with a backup drive.')
     return (f'No system snapshot tool is set up. {how} Then try Create Snapshot again. '
             'To back up just your config files, use Cloud Backup → Save to local file.')
 
@@ -186,112 +186,95 @@ def backups():
     return '\n\n'.join(details)
 
 
-def package_id(value):
-    if not isinstance(value, str) or not re.fullmatch(r'[a-zA-Z0-9@_+][a-zA-Z0-9@._+:-]*', value):
-        raise OperationError('Invalid package identifier')
-    return value
-
-
-def parse_updates(text):
-    rows = []
+def package_managers(text):
+    """Running Portage commands, from `ps -eo args=`."""
+    names = {'emerge', 'ebuild', 'emaint', 'eclean', 'dispatch-conf', 'etc-update', 'packagekitd'}
+    found = set()
     for line in text.splitlines():
-        fields = line.split()
-        if len(fields) != 4 or fields[2] != '->':
-            raise OperationError('Malformed update output; refresh before proceeding')
-        rows.append({'package': package_id(fields[0]), 'installed': fields[1], 'available': fields[3]})
-    return rows
+        for word in line.split()[:3]:
+            if word.startswith('-'):
+                continue
+            if Path(word).name in names:
+                found.add(Path(word).name)
+    return found
 
 
-def preflight(lock=Path('/var/lib/pacman/db.lck'), free=None, runner=run):
-    if lock.exists():
-        raise OperationError('Pacman lock exists. Wait for the owning operation; never delete its lock automatically.')
-    processes = runner(['ps', '-eo', 'comm=']).splitlines()
-    if set(p.strip() for p in processes) & {'pacman', 'paru', 'yay', 'pamac', 'packagekitd'}:
-        raise OperationError('Another package manager is running; close it first.')
+def preflight(free=None, runner=run):
+    if not shutil.which('emerge'):
+        raise OperationError('Portage was not found. Gentoo Easy needs a Gentoo system.')
+    active = package_managers(runner(['ps', '-eo', 'args=']))
+    if active:
+        raise OperationError('Another package tool is running (' + ', '.join(sorted(active)) + '). Wait for it to finish.')
     if free is None:
-        free = min(shutil.disk_usage('/').free, shutil.disk_usage('/var/cache/pacman/pkg').free)
+        folders = [path for path in ['/', '/var/tmp', '/var/cache/distfiles'] if Path(path).is_dir()]
+        free = min(shutil.disk_usage(path).free for path in folders)
     if free < 2 * 1024**3:
-        raise OperationError('Less than 2 GiB available on root or package cache. Free space first; actual transaction may need more.')
-    repositories = runner(['pacman-conf', '--repo-list'])
-    if not repositories.strip():
-        raise OperationError('No configured repositories')
-    runner(['pacman', '-Dk'])
-    return repositories
-
-
-def update_plan(runner=run):
-    # checkupdates uses a separate database, avoiding a partial-upgrade state.
-    source = 'Fresh repository preview from checkupdates'
-    warning = None
-    try:
-        text = runner(['checkupdates'], accepted=(0, 2))
-    except OperationError as error:
-        # Only a missing executable permits the cached preview. Do not conceal
-        # refresh, database, timeout or cancellation failures.
-        if not isinstance(error.__cause__, FileNotFoundError):
-            raise
-        text = runner(['pacman', '-Qu'], accepted=(0, 1))
-        source = 'Cached preview (may be stale)'
-        warning = ('checkupdates is not installed (provided by pacman-contrib). '
-                   'This cached list may omit updates; an empty list does not mean the system is current. '
-                   'pacman -Syu refreshes repositories and asks you to approve '
-                   'the final full transaction. Review that transaction before confirming.')
-    rows = parse_updates(text)
-    critical = [r['package'] for r in rows if r['package'].startswith(('linux', 'nvidia')) or r['package'] in {'systemd', 'glibc', 'mesa', 'pacman', 'openssl'}]
-    return {'official': rows, 'preview_source': source, 'warning': warning,
-            'critical_or_reboot_review': critical,
-            'transaction': ['sudo', 'pacman', '-Syu'],
-            'reboot': 'Review after kernel, microcode, graphics or core library updates; running applications may retain old libraries.'}
+        raise OperationError('Less than 2 GiB is free for downloads and builds. Free some space first.')
+    if free < 10 * 1024**3:
+        return 'Less than 10 GiB is free. Large packages may not fit while they are being built.'
+    return 'Ready'
 
 
 def updates():
+    import portage_easy
     sections = []
     try:
-        sections.append('Configured repositories:\n' + preflight())
+        sections.append(preflight())
     except (OperationError, OSError) as error:
-        sections.append('BLOCKED: ' + str(error))
+        sections.append('Not ready: ' + str(error))
     try:
-        sections.append('Official update plan (refresh again at transaction time):\n' + json.dumps(update_plan(), indent=2))
+        plan = portage_easy.preview({'kind': 'update'})
+        rows = plan['packages']
+        built = sum(not row['binary'] for row in rows)
+        sections.append('This preview uses the package lists already on this computer. Updating refreshes them first.')
+        sections.append(f"{len(rows)} package changes: {len(rows) - built} ready-made, {built} built on this computer. Download: {plan['download']}.\n"
+                        + '\n'.join(f"{row['action']}: {row['name']}" for row in rows))
+        if plan['changes']:
+            sections.append('Settings Portage needs first:\n' + portage_easy.explain(plan['changes'], plan['reasons']))
+        if plan['problems']:
+            sections.append('Problems:\n' + '\n'.join(plan['problems']) + '\n\nPortage output:\n' + plan['output'])
     except OperationError as error:
-        sections.append(str(error) + '\nCached fallback (may be stale):\n' + optional(['pacman', '-Qu']))
-    sections += ['Installed official packages:\n' + optional(['pacman', '-Qn']),
-                 'Foreign packages (AUR or locally installed, not official):\n' + optional(['pacman', '-Qm']),
-                 'Installed Flatpaks:\n' + optional(['flatpak', 'list', '--columns=application,version,installation'])]
+        sections.append('Preview unavailable: ' + str(error))
+    sections += [portage_easy.config_report(), portage_easy.news()]
     for scope in ['--user', '--system']:
-        sections.append(f'Flatpak {scope} updates:\n' + optional(['flatpak', 'remote-ls', '--updates', scope, '--columns=application,version']))
-    sections.append('System update also updates AUR packages using installed paru or yay after Pacman succeeds. Review helper and PKGBUILD prompts in the terminal. Without a helper, AUR updates are skipped.')
-    sections.append('Arch news/manual intervention: https://archlinux.org/news/ — read before approval. Network notices are not evidence that an update is safe.')
-    try:
-        sections.append('Recent pacman history (transaction started/completed markers matter):\n' + '\n'.join(Path('/var/log/pacman.log').read_text(errors='replace').splitlines()[-120:]))
-    except OSError as error:
-        sections.append(f'History unavailable: {error}')
+        sections.append(f'Flatpak {scope[2:]} updates:\n' + optional(['flatpak', 'remote-ls', '--updates', scope, '--columns=application,version']))
     return '\n\n'.join(sections)
 
 
-def driver_advice(pci, packages, available):
+def driver_advice(pci, packages, video_cards):
     """Recommendations are evidence-based and never install a driver."""
-    packages, available = set(packages), set(available)
-    text = []
+    packages, cards = set(packages), set(video_cards.split())
+    text = [f"VIDEO_CARDS in use: {' '.join(sorted(cards)) or 'not set'}"]
     lower = pci.lower()
-    candidates = []
+    wanted = []
     if 'amd' in lower or 'advanced micro devices' in lower:
-        candidates += ['mesa', 'vulkan-radeon']
-        text.append('AMD: inspect Kernel driver in use for amdgpu/radeon. Older generations need individual Vulkan compatibility review.')
+        wanted.append(('AMD', {'amdgpu', 'radeonsi'}, 'media-libs/mesa'))
     if 'intel' in lower:
-        candidates += ['mesa', 'vulkan-intel']
-        text.append('Intel: verify GPU generation before selecting Vulkan/media drivers. Do not install legacy xf86 drivers by default.')
+        wanted.append(('Intel', {'intel'}, 'media-libs/mesa'))
     if 'nvidia' in lower:
-        text.append('NVIDIA: PCI ID and active module identify hardware; generation/driver variant compatibility requires the current Arch NVIDIA guide. Nouveau may be intentional. No variant is selected automatically.')
-        if any('nvidia' in p and 'dkms' in p for p in packages):
-            for kernel in sorted(packages & {'linux', 'linux-lts', 'linux-zen', 'linux-hardened'}):
-                if kernel + '-headers' not in packages:
-                    text.append(f'Missing {kernel}-headers for installed NVIDIA DKMS; review every installed kernel.')
-        text.append('Secure Boot may require signing and enrolling modules. Verify boot state before changing drivers; graphical boot changes require separate confirmation.')
-    for name in sorted(set(candidates) - packages):
-        if name in available:
-            text.append(f'Review {name}: available in configured repositories, absent locally. Verify PCI generation compatibility before installation.')
-    text.append('32-bit gaming: review matching lib32-mesa and vendor lib32 Vulkan packages only if multilib is enabled and 32-bit applications are needed.')
+        text.append('NVIDIA: either x11-drivers/nvidia-drivers with VIDEO_CARDS="nvidia", or the open nouveau driver with Mesa. Check which driver supports your card before changing anything.')
+        if 'x11-drivers/nvidia-drivers' in packages:
+            text.append('nvidia-drivers is installed. Rebuild it after every kernel change (emerge @module-rebuild), or set USE="dist-kernel" with a distribution kernel.')
+        text.append('Secure Boot may need signed kernel modules.')
+    for vendor, needed, package in wanted:
+        missing = needed - cards
+        if missing:
+            text.append(f"{vendor}: consider adding {' '.join(sorted(missing))} to VIDEO_CARDS, depending on the age of the card.")
+        if package not in packages:
+            text.append(f'{vendor}: {package} is not installed.')
+    if 'sys-kernel/linux-firmware' not in packages:
+        text.append('sys-kernel/linux-firmware is not installed. Many graphics, Wi-Fi and Bluetooth devices need it.')
+    text.append('32-bit games need abi_x86_32 graphics libraries. The Flatpak versions of Steam and Lutris bring their own.')
     return '\n'.join(text)
+
+
+def installed_names(root=Path('/var/db/pkg')):
+    names = set()
+    for path in root.glob('*/*-[0-9]*'):
+        match = re.fullmatch(r'(.+)-[0-9][^-]*(?:-r[0-9]+)?', path.name)
+        if match and not path.name.startswith('-MERGING-'):
+            names.add(f'{path.parent.name}/{match[1]}')
+    return sorted(names)
 
 
 def read_file(path):
@@ -321,8 +304,8 @@ def graphics_devices(pci):
 def hardware():
     pci = optional(['lspci', '-nnk'])
     graphics = graphics_devices(pci)
-    packages = optional(['pacman', '-Qq']).splitlines()
-    available = optional(['pacman', '-Slq']).splitlines()
+    packages = installed_names()
+    cards = optional(['portageq', 'envvar', 'VIDEO_CARDS'])
     sections = ['CPU:\n' + optional(['lscpu']), 'RAM:\n' + read_file('/proc/meminfo'),
                 'Motherboard: ' + read_file('/sys/class/dmi/id/board_name'),
                 'Firmware: ' + read_file('/sys/class/dmi/id/bios_vendor') + ' ' + read_file('/sys/class/dmi/id/bios_version'),
@@ -330,8 +313,8 @@ def hardware():
                 'USB / Bluetooth:\n' + optional(['lsusb']), 'Network interfaces:\n' + optional(['ip', '-details', 'link']),
                 'Bluetooth:\n' + optional(['bluetoothctl', 'list']),
                 'Storage:\n' + optional(['lsblk', '--json', '-o', 'NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL']),
-                'Driver review:\n' + driver_advice(graphics, packages, available),
-                'Firmware errors (permission may be required):\n' + optional(['journalctl', '-k', '-b', '--no-pager', '--grep=firmware', '-n', '80']),
+                'Driver review:\n' + driver_advice(graphics, packages, '' if cards.startswith('Unavailable') else cards),
+                'Kernel warnings and errors (permission may be required):\n' + optional(['dmesg', '--level=err,warn'])[-20000:],
                 'Secure Boot:\n' + optional(['mokutil', '--sb-state'])]
     return '\n\n'.join(sections)
 
@@ -387,13 +370,13 @@ def record_write(path, record):
 RECOVERY = '''Root snapshot restoration is an offline guided operation.
 1. Export important current files to a different disk. A snapshot is not a full-disk backup.
 2. Record findmnt /, lsblk -f, /etc/fstab, subvolume IDs and the bootloader actually in use. Boot/EFI and nested subvolumes may not be captured.
-3. Boot a compatible Arch recovery USB. Identify the correct device and mount the snapshot read-only for inspection. Verify its files and required boot/kernel data before proceeding.
+3. Boot a compatible Gentoo live USB. Identify the correct device and mount the snapshot read-only for inspection. Verify its files and required boot/kernel data before proceeding.
 4. Follow the configured provider's recovery guide for this exact layout. Root data/configuration captured in that snapshot will replace newer versions; excluded home/boot data needs separate recovery. Do not run a generic live rollback or assume changing the default subvolume changes boot entries.
 5. Confirm the selected snapshot, scope, integrity, bootloader and target devices with an experienced administrator before applying recovery. A reboot is required to use the recovered root.
 Gentoo Easy never changes bootloader configuration or performs a live root rollback.'''
 
 POLICY = '''Automatic snapshots and retention are managed by the existing provider, not a second Gentoo Easy scheduler.
-Review Snapper root configuration and snapper-timeline.timer / snapper-cleanup.timer, or Timeshift scheduling and exclusions in its own interface. Do not enable two providers for the same root.
+Review Snapper root configuration and its timers or cron jobs, or Timeshift scheduling and exclusions in its own interface. Do not enable two providers for the same root.
 No retention policy is installed or executed by Gentoo Easy. Explicitly configure limits in your chosen provider only after verifying an external recovery copy. Preserve at least one validated recovery snapshot; provider cleanup may not enforce this for you.
 Snapshot deletion: inspect the provider list and validate another recovery point first. Use its native interface for selected deletion; Gentoo Easy does not bulk-delete or enforce retention.
 Pre-update backup is selected explicitly in Review Updates; failure stops the update.'''
@@ -430,37 +413,6 @@ def dispatch(request, interactive=False):
         raise OperationError('This operation requires an explicitly approved interactive terminal')
     if os.geteuid() == 0:
         raise OperationError('Run Gentoo Easy as your normal user; elevate only individual commands')
-    if action == 'official':
-        print('Checking package locks, databases and free space…', flush=True)
-        preflight()
-        print('Checking available updates…', flush=True)
-        plan = update_plan()
-        if TERMINAL_LOG:
-            with open(TERMINAL_LOG, 'a') as log:
-                log.write('Reviewed plan candidates (final pacman transaction may differ):\n' + json.dumps(plan, indent=2) + '\n')
-        print(json.dumps(plan, indent=2), flush=True)
-        print('Read https://archlinux.org/news/ before approval. Pacman presents its final refreshed transaction. Reboot after kernel/core updates. Flatpak updates are separate.', flush=True)
-        provider = request.get('snapshot', 'none')
-        if provider not in {'none', 'snapper', 'timeshift'}:
-            raise OperationError('Invalid snapshot provider')
-        if provider != 'none':
-            if snapshot_context()[1] != provider:
-                raise OperationError('Selected snapshot provider is not eligible or conflicts with another configuration')
-            dispatch({'action': 'snapshot'}, interactive=True)
-        preflight()  # Recheck after review/snapshot; pacman itself owns the final lock.
-        print('Starting full system update. Enter your sudo password if requested…', flush=True)
-        run(['sudo', 'pacman', '-Syu'], interactive=True)
-        if request.get('aur') is True:
-            helper = next((name for name in ('paru', 'yay') if shutil.which(name)), None)
-            if helper is None:
-                return 'Official full upgrade completed. AUR updates skipped: install paru or yay to include them. Reboot may be required; review pacman.log.'
-            print(f'Updating AUR packages with {helper}. Review package and PKGBUILD prompts…', flush=True)
-            try:
-                run([helper, '-Sua'], interactive=True)
-            except OperationError as error:
-                raise OperationError(f'Official full upgrade completed, but AUR updates failed or were cancelled: {error}') from error
-            return 'Official and AUR upgrades completed. Reboot may be required; review pacman.log.'
-        return 'Official full upgrade completed. Reboot may be required; review pacman.log.'
     if action == 'snapshot':
         fs, backend = snapshot_context()
         if backend == 'snapper':
@@ -532,7 +484,7 @@ def execute(request, interactive=False):
                 with open(TERMINAL_LOG, 'a') as log:
                     log.write(f'Operation failed: {error}\n')
             record.update(status='failed; transaction completion must be inspected', error=str(error),
-                          recovery='Review this operation and pacman.log. Resolve locks/network/storage errors, recheck updates and approve a new full transaction. Do not blindly downgrade or delete locks.')
+                          recovery='Read the messages above and the build log Portage names, fix the reported problem, then try again. Packages that finished are kept.')
             raise
         finally:
             record_write(path, record)
@@ -547,7 +499,7 @@ if __name__ == '__main__':
         if terminal:
             print('Review operation and paths:', json.dumps(request, indent=2), flush=True)
             print('Atomic operations cannot be safely cancelled. Passwords are prompted by the tool and are never saved by Gentoo Easy.', flush=True)
-            if request['action'] not in {'restic-check', 'restic-list', 'official'} and input('Type YES to proceed: ') != 'YES':
+            if request['action'] not in {'restic-check', 'restic-list'} and input('Type YES to proceed: ') != 'YES':
                 raise OperationError('Cancelled before operation')
         print(execute(request, interactive=terminal))
     except Exception as error:

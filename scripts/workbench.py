@@ -16,6 +16,7 @@ import hashlib
 import platform
 import stat
 import management as core
+import portage_easy
 
 BASE_RUN = core.run
 CANCEL_PATH = None
@@ -33,14 +34,43 @@ optional = core.optional
 Error = core.OperationError
 ORIGINAL_DISPATCH = core.dispatch
 CREATOR = {
-    'Video Studio': ['obs-studio', 'kdenlive', 'shotcut'],
-    'Graphic Design Suite': ['gimp', 'krita', 'inkscape'],
-    'Audio Studio': ['audacity', 'ardour'],
-    '3D Studio': ['blender'],
-    'Photography': ['darktable', 'rawtherapee'],
-    'Creator Essentials': ['obs-studio', 'kdenlive', 'blender', 'gimp', 'audacity'],
+    'obs-studio': 'media-video/obs-studio', 'kdenlive': 'kde-apps/kdenlive', 'shotcut': 'media-video/shotcut',
+    'blender': 'media-gfx/blender', 'gimp': 'media-gfx/gimp', 'krita': 'media-gfx/krita', 'inkscape': 'media-gfx/inkscape',
+    'audacity': 'media-sound/audacity', 'ardour': 'media-sound/ardour', 'darktable': 'media-gfx/darktable',
+    'rawtherapee': 'media-gfx/rawtherapee',
 }
-ALL_CREATOR = sorted({package for group in CREATOR.values() for package in group})
+ALL_CREATOR = sorted(CREATOR)
+
+
+def systemd(path=Path('/run/systemd/system')):
+    return path.is_dir()
+
+
+def failed_services():
+    return optional(['systemctl', '--failed', '--no-pager', '--plain'] if systemd() else ['rc-status', '--nocolor', '--crashed']) or 'None reported'
+
+
+def service_state(name):
+    if systemd():
+        return optional(['systemctl', 'show', '--property=ActiveState', '--value', name])
+    if not Path('/etc/init.d', name).exists():
+        return 'not installed'
+    try:
+        # OpenRC exits 0 for started, 3 for stopped and 32 for crashed.
+        text = run(['rc-service', '--nocolor', name, 'status'], accepted=(0, 1, 3, 4, 8, 16, 32), merge=True)
+    except Error as error:
+        return f'Unavailable: {error}'
+    match = re.search(r'status:\s*(\w+)', text)
+    return {'started': 'active', 'stopped': 'inactive', 'crashed': 'failed'}.get(match.group(1), match.group(1)) if match else text or 'unknown'
+
+
+def system_log(level, lines):
+    if systemd():
+        return optional(['journalctl', '-b', '-p', level, '-n', str(lines), '--no-pager'])
+    text = optional(['dmesg', '--level=' + ('err' if level == 'err' else 'err,warn')])
+    return '\n'.join(text.splitlines()[-lines:])
+
+
 
 
 def read(path, default=''):
@@ -128,7 +158,7 @@ def health_sample():
 
 
 def service_status(names):
-    return {name: optional(['systemctl', 'show', '--property=ActiveState', '--value', name]) for name in names}
+    return {name: service_state(name) for name in names}
 
 
 def health_report():
@@ -141,7 +171,7 @@ def health_report():
         warnings.append('High memory usage; inspect memory pressure and processes. Cache use alone does not indicate a fault.')
     if not sample['sensors']:
         warnings.append('No readable hwmon temperature sensors. Missing metrics are unavailable, not zero.')
-    return 'GPU identity / active drivers:\n' + optional(['lspci', '-nnk']) + '\n\n' + json.dumps(sample, indent=2) + '\n\n' + '\n'.join(warnings) + '\n\nFailed services:\n' + optional(['systemctl', '--failed', '--no-pager', '--plain']) + '\n\nMemory pressure:\n' + read('/proc/pressure/memory', 'Unavailable') + '\n\nRecent warning/error history (review repeated service failures):\n' + optional(['journalctl', '-b', '-p', 'warning', '-n', '60', '--no-pager']) + '\n\nTemperature limits are device-specific. No universal safety threshold is assumed. SMART/filesystem checks are in Disk Manager.'
+    return 'GPU identity / active drivers:\n' + optional(['lspci', '-nnk']) + '\n\n' + json.dumps(sample, indent=2) + '\n\n' + '\n'.join(warnings) + '\n\nFailed services:\n' + failed_services() + '\n\nMemory pressure:\n' + read('/proc/pressure/memory', 'Unavailable') + '\n\nRecent warning/error history (review repeated service failures):\n' + system_log('warning', 60) + '\n\nTemperature limits are device-specific. No universal safety threshold is assumed. SMART/filesystem checks are in Disk Manager.'
 
 
 def desktop_detect(env=None, sessions=Path('/usr/share/xsessions')):
@@ -219,10 +249,10 @@ def bootloader_evidence(efi, grub, loader, bootctl=''):
 
 RESCUE_GUIDE = '''Recovery preview — no commands below are executed by Gentoo Easy.
 Record target devices, UUIDs, encryption, RAID/LVM and Btrfs subvolumes with lsblk/findmnt before making changes. Confirm the actual bootloader from runtime evidence; files alone are not proof. Preserve EFI and boot files and verify multi-boot ownership.
-Boot failure: use a compatible Arch live ISO, unlock encryption and activate the correct volumes using their own documentation, mount the intended root plus its boot/EFI partitions, and inspect journal/fstab/package evidence. Never format an EFI partition to troubleshoot it.
-Initramfs: confirm installed kernel packages, matching modules, actual mounted boot location, available space and initramfs generator (mkinitcpio or dracut) before considering a rebuild in the correct root/chroot. No generic rebuild is safe for every layout.
+Boot failure: use a compatible Gentoo live image, unlock encryption and activate the correct volumes using their own documentation, mount the intended root plus its boot/EFI partitions, and inspect journal/fstab/package evidence. Never format an EFI partition to troubleshoot it.
+Initramfs: confirm installed kernel packages, matching modules, actual mounted boot location, available space and initramfs generator (dracut or genkernel) before considering a rebuild in the correct root/chroot. No generic rebuild is safe for every layout.
 fstab: compare UUID references with blkid/lsblk. Back up fstab and validate proposed edits before reboot; network and removable mounts may be intentionally absent. Do not automatically remove an unresolved entry.
-Package recovery: verify no package process owns the lock, read pacman.log, check database consistency and Arch news. Recheck and approve a full upgrade; never delete another process's lock or blindly downgrade.
+Package recovery: check that no other emerge is running, read /var/log/emerge.log, the failed package's build.log and Gentoo news. emerge --resume continues an interrupted update; emerge @preserved-rebuild repairs programs that still use old libraries.
 Snapshot recovery: use Backup & Restore's offline guide. Boot/EFI and nested subvolumes may require separate recovery. A successful command is not proof the system will boot.
 Prepare recovery media and an external verified backup before any repair. Actual bootloader installation, EFI edits, disk repair and root rollback remain manual, with exact target and consequences reviewed in the recovery environment.'''
 
@@ -232,10 +262,10 @@ def rescue():
     return '\n\n'.join([evidence, 'EFI entries:\n' + optional(['efibootmgr', '-v']),
         'Mount layout:\n' + optional(['findmnt', '--real']), 'Device layers / UUIDs:\n' + optional(['lsblk', '-o', 'NAME,TYPE,FSTYPE,UUID,MOUNTPOINTS']),
         'fstab verification (read-only):\n' + optional(['findmnt', '--verify', '--verbose']),
-        'fstab (inline secrets redacted):\n' + re.sub(r'(?i)(password|passwd|token|secret)=([^,\s]+)', r'\1=[redacted]', read('/etc/fstab', 'Unavailable')), 'Kernel packages:\n' + optional(['pacman', '-Q', 'linux', 'linux-lts', 'linux-zen', 'linux-hardened']),
+        'fstab (inline secrets redacted):\n' + re.sub(r'(?i)(password|passwd|token|secret)=([^,\s]+)', r'\1=[redacted]', read('/etc/fstab', 'Unavailable')), 'Kernel packages:\n' + '\n'.join(line for line in sorted(f'sys-kernel/{path.name}' for path in Path('/var/db/pkg/sys-kernel').glob('*'))), 'Kernel in use by /usr/src/linux:\n' + optional(['eselect', '--colour=no', 'kernel', 'show']),
         'Boot files (not proof of validity):\n' + '\n'.join(str(path) for pattern in ['vmlinuz*', 'initramfs*', 'EFI/Linux/*.efi'] for path in Path('/boot').glob(pattern)),
-        'Database consistency:\n' + optional(['pacman', '-Dk']), 'Failed units:\n' + optional(['systemctl', '--failed', '--no-pager']),
-        'Boot errors:\n' + optional(['journalctl', '-b', '-p', 'err', '-n', '100', '--no-pager']), RESCUE_GUIDE])
+        'Portage profile:\n' + optional(['eselect', '--colour=no', 'profile', 'show']), 'Failed units:\n' + failed_services(),
+        'Boot errors:\n' + system_log('err', 100), RESCUE_GUIDE])
 
 
 def disk_rows(text):
@@ -259,14 +289,14 @@ def disk_report():
         btrfs = optional(['btrfs', 'subvolume', 'list', '/']) if core.filesystem().get('fstype') == 'btrfs' else 'Not a Btrfs root'
     except Exception as error:
         btrfs = 'Root filesystem detection unavailable: ' + str(error)
-    return json.dumps(disk_rows(listing), indent=2) + '\n\nMounted usage:\n' + optional(['df', '-hT']) + '\n\nTRIM status:\n' + optional(['systemctl', 'status', 'fstrim.timer', '--no-pager']) + '\n\nBtrfs subvolumes (only if root is Btrfs):\n' + btrfs + '\n\nLUKS/crypt, LVM and RAID layers are reported by lsblk; encrypted unmounted devices cannot be inspected. No fsck/repair is run on mounted filesystems. No partition or encryption changes are offered.'
+    return json.dumps(disk_rows(listing), indent=2) + '\n\nMounted usage:\n' + optional(['df', '-hT']) + '\n\nTRIM status:\n' + (optional(['systemctl', 'status', 'fstrim.timer', '--no-pager']) if systemd() else 'OpenRC has no TRIM timer. Check your cron jobs for fstrim.') + '\n\nBtrfs subvolumes (only if root is Btrfs):\n' + btrfs + '\n\nLUKS/crypt, LVM and RAID layers are reported by lsblk; encrypted unmounted devices cannot be inspected. No fsck/repair is run on mounted filesystems. No partition or encryption changes are offered.'
 
 
 def disk_maintenance():
-    return '\n\n'.join(['Package cache:\n' + optional(['du', '-sh', '/var/cache/pacman/pkg']),
-        'Journal storage:\n' + optional(['journalctl', '--disk-usage']), 'Orphan review:\n' + optional(['pacman', '-Qdt']),
-        'Temporary file policy (inspection only):\n' + optional(['systemd-tmpfiles', '--cat-config']),
-        'Use System utilities for selected orphan/cache cleanup with confirmation. No user files or old logs are deleted here. Use a filesystem-specific offline tool for repair; a mounted usage scan is not an integrity check.'])
+    return '\n\n'.join(['Source downloads:\n' + optional(['du', '-sh', '/var/cache/distfiles']), 'Ready-made package downloads:\n' + optional(['du', '-sh', '/var/cache/binhost', '/var/cache/binpkgs']),
+        'Log storage:\n' + optional(['du', '-sh', '/var/log']),
+        'Temporary file policy (inspection only):\n' + optional(['systemd-tmpfiles' if shutil.which('systemd-tmpfiles') else 'tmpfiles', '--cat-config']),
+        'Use the System page to remove unused packages and old downloads, with confirmation. No user files or old logs are deleted here. Use a filesystem-specific offline tool for repair; a mounted usage scan is not an integrity check.'])
 
 
 def smart(device):
@@ -300,7 +330,7 @@ def security_report():
         'firewalld:\n' + firewalld, 'UFW:\n' + ufw,
         'Firewall zones:\n' + optional(['firewall-cmd', '--list-all-zones']),
         'nftables rules (may require privileges):\n' + optional(['nft', 'list', 'ruleset']),
-        'SSH service:\n' + optional(['systemctl', 'status', 'sshd', '--no-pager']),
+        'SSH service:\n' + service_state('sshd'),
         'Listening sockets (exposure depends on firewall/router):\n' + optional(['ss', '-lntu']),
         'SSH effective configuration (validation only):\n' + optional(['sshd', '-t']),
         'Public SSH key fingerprints (no private keys opened):']
@@ -372,18 +402,18 @@ def creator_selection(request):
 
 
 def creator_plan(request):
-    selected = creator_selection(request)
-    info = []
-    for package in selected:
-        # -Si checks configured repository availability; never executes third-party metadata.
-        metadata = run(['pacman', '-Si', '--', package])
-        info.append({'package': package, 'source': 'Official configured repositories',
-                     'installed': optional(['pacman', '-Q', '--', package]), 'metadata': metadata})
-    return info
+    plan = portage_easy.preview({'kind': 'install', 'packages': [CREATOR[name] for name in creator_selection(request)]})
+    lines = [f"{row['action']}: {row['name']} ({'ready-made' if row['binary'] else 'built on this computer'})" for row in plan['packages']]
+    text = '\n'.join(lines or ['Nothing to install.']) + '\nDownload: ' + plan['download']
+    if plan['changes']:
+        text += '\n\nSettings Portage needs first:\n' + portage_easy.explain(plan['changes'], plan['reasons'])
+    if plan['problems']:
+        text += '\n\nProblems:\n' + '\n'.join(plan['problems'])
+    return text
 
 
 EXCLUDED_NAMES = {'.ssh', '.gnupg', '.aws', '.kube', '.mozilla', '.netrc', '.env', '.npmrc', '.git-credentials', 'keyrings', 'kwalletd', 'Cookies', 'Login Data', 'rclone', 'chromium', 'google-chrome', 'BraveSoftware', 'firefox'}
-HARDWARE_CONFIGS = {'hyprland.conf', 'hyprland.lua', 'monitors.conf', 'xorg.conf', 'fstab', 'mkinitcpio.conf'}
+HARDWARE_CONFIGS = {'hyprland.conf', 'hyprland.lua', 'monitors.conf', 'xorg.conf', 'fstab', 'make.conf'}
 
 
 def safe_relative(name):
@@ -427,6 +457,15 @@ def manifest_packages(args):
     return [] if text.startswith('Unavailable:') else text.splitlines()
 
 
+def portage_manifest(overlays):
+    try:
+        rows = portage_easy.installed_packages()
+    except Error:
+        rows = []
+    return {'official': [f"{row['name']}-{row['version']}" for row in rows if row['repo'] == 'gentoo'],
+            'foreign_optional': [f"{row['name']}-{row['version']}::{row['repo']}" for row in rows if row['repo'] != 'gentoo'] if overlays else []}
+
+
 def manifest_export(request):
     paths = request.get('paths', [])
     if not isinstance(paths, list) or not paths or len(paths) > 100:
@@ -453,7 +492,7 @@ def manifest_export(request):
             raise Error('Possible secret in a selected file; review locally. Export refused.')
         entries.append({'path': name, 'sha256': hashlib.sha256(data).hexdigest(), 'content': base64.b64encode(data).decode(), 'mode': 0o600})
     manifest = {'format': 'gentooeasy-migration-v1', 'source': compatibility(), 'created': time.time(), 'files': entries,
-                'packages': {'official': manifest_packages(['pacman', '-Qen']), 'foreign_optional': manifest_packages(['pacman', '-Qem']) if request.get('foreign') is True else [], 'flatpak': manifest_packages(['flatpak', 'list', '--app', '--columns=application,version,origin,installation'])}}
+                'packages': {**portage_manifest(request.get('foreign') is True), 'flatpak': manifest_packages(['flatpak', 'list', '--app', '--columns=application,version,origin,installation'])}}
     target = core.destination(request.get('destination'))
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as stream:
@@ -521,38 +560,36 @@ def migration_stage(request):
 
 
 def creator_install(request):
-    core.preflight()
-    plan = creator_plan(request)
-    print(json.dumps(plan, indent=2), flush=True)
-    if core.TERMINAL_LOG:
-        with open(core.TERMINAL_LOG, 'a') as log:
-            log.write('Creator plan (final transaction can differ):\n' + json.dumps(plan, indent=2) + '\n')
-    if input('Full system upgrade and selected Creator packages. Type INSTALL to approve: ') != 'INSTALL':
-        raise Error('Cancelled before transaction')
-    core.preflight()
-    run(['sudo', 'pacman', '-Syu', '--needed', '--', *creator_selection(request)], interactive=True)
-    return 'Creator package transaction completed. Review logs; a system upgrade can require a reboot.'
+    return portage_easy.install({'packages': [CREATOR[name] for name in creator_selection(request)]})
 
 
 def dispatch(request, interactive=False):
     action = request.get('action')
     diagnostics = {'health': health_report, 'sample': lambda: json.dumps(health_sample()),
         'processes': lambda: optional(['ps', '-eo', 'pid,comm,%cpu,%mem', '--sort=-%mem']),
-        'services': lambda: optional(['systemctl', '--failed', '--no-pager', '--plain']),
+        'services': failed_services,
         'desktop': desktop_report, 'native-settings': native_settings, 'rescue': rescue, 'rescue-guide': lambda: RESCUE_GUIDE,
         'disks': disk_report, 'disk-layout': lambda: json.dumps(disk_rows(run(['lsblk', '--json', '--bytes', '-o', 'NAME,TYPE,SIZE,MODEL,ROTA,FSTYPE,MOUNTPOINTS,FSAVAIL,FSUSE%']))), 'disk-maintenance': disk_maintenance, 'network': network_report, 'security': security_report,
-        'connectivity': lambda: 'DNS lookup:\n' + optional(['getent', 'ahosts', 'archlinux.org']) + '\nHTTPS:\n' + optional(['curl', '--head', '--fail', '--max-time', '10', '--proto', '=https', 'https://archlinux.org/']),
-        'laptop': laptop_report, 'creator-plan': lambda: json.dumps(creator_plan(request), indent=2),
+        'connectivity': lambda: 'DNS lookup:\n' + optional(['getent', 'ahosts', 'www.gentoo.org']) + '\nHTTPS:\n' + optional(['curl', '--head', '--fail', '--max-time', '10', '--proto', '=https', 'https://www.gentoo.org/']),
+        'laptop': laptop_report, 'creator-plan': lambda: creator_plan(request),
         'migration-preview': lambda: migration_preview(request), 'smart': lambda: smart(request.get('device'))}
     if action in diagnostics:
         result = diagnostics[action]()
         if Cancellation().is_set():
             raise Error('Diagnostic cancelled; no system settings were changed')
         return result
-    if action in {'official', 'flatpak'} and interactive:
+    answer = portage_easy.query(request)
+    if answer is not None:
+        return answer
+    if action in portage_easy.CHANGES:
+        if not interactive or os.geteuid() == 0:
+            raise Error('Requires approved terminal operation as your normal user')
+        with package_lock():
+            return portage_easy.CHANGES[action](request)
+    if action == 'flatpak' and interactive:
         with package_lock():
             return ORIGINAL_DISPATCH(request, interactive)
-    if action not in {'software-flatpak-install', 'software-flatpak-remove', 'software-install', 'software-remove', 'creator-install', 'appearance', 'appearance-restore', 'power-profile', 'brightness', 'migration-export', 'migration-stage'}:
+    if action not in {'software-flatpak-install', 'software-flatpak-remove', 'creator-install', 'appearance', 'appearance-restore', 'power-profile', 'brightness', 'migration-export', 'migration-stage'}:
         result = ORIGINAL_DISPATCH(request, interactive)
         if not interactive and Cancellation().is_set():
             raise Error('Diagnostic cancelled')
@@ -577,25 +614,6 @@ def dispatch(request, interactive=False):
                     raise Error('Invalid Flatpak installation scope')
                 run(['flatpak', 'uninstall', scope, '--', package], interactive=True)
         return 'Flatpak operation completed. Review the recorded tool output.'
-    if action in {'software-install', 'software-remove'}:
-        package = core.package_id(request.get('package'))
-        with package_lock():
-            core.preflight()
-            if action == 'software-install':
-                print(run(['pacman', '-Si', '--', package]), flush=True)
-                if input('Full system upgrade plus selected package. Type INSTALL to approve: ') != 'INSTALL':
-                    raise Error('Cancelled before transaction')
-                core.preflight()
-                run(['sudo', 'pacman', '-Syu', '--needed', '--', package], interactive=True)
-            else:
-                print(run(['pacman', '-Qi', '--', package]), flush=True)
-                if input('Removal will be reviewed by pacman. Type REMOVE to approve: ') != 'REMOVE':
-                    raise Error('Cancelled before removal')
-                core.preflight()
-                # Recursive removal is an explicit checkbox choice in Installed.
-                mode = '-Rns' if request.get('clean') is True else '-R'
-                run(['sudo', 'pacman', mode, '--', package], interactive=True)
-        return 'Package operation completed; review pacman.log for the actual transaction.'
     if action == 'creator-install':
         with package_lock():
             return creator_install(request)
@@ -605,9 +623,9 @@ def dispatch(request, interactive=False):
         profile = request.get('profile')
         if profile not in {'power-saver', 'balanced', 'performance'}:
             raise Error('Invalid power profile')
-        if any(run(['systemctl', 'is-active', name], accepted=(0, 3, 4)) == 'active' for name in ['tlp', 'tuned', 'auto-cpufreq']):
+        if any(service_state(name) == 'active' for name in ['tlp', 'tuned', 'auto-cpufreq']):
             raise Error('Conflicting power service detected; no profile changed')
-        if run(['systemctl', 'is-active', 'power-profiles-daemon'], accepted=(0, 3, 4)) != 'active':
+        if service_state('power-profiles-daemon') != 'active':
             raise Error('power-profiles-daemon is not active; no service is enabled automatically')
         available = run(['powerprofilesctl', 'list'])
         if not re.search(r'(?:^|\n)\s*\*?\s*' + re.escape(profile) + r':', available):
@@ -629,29 +647,31 @@ core.dispatch = dispatch
 
 if __name__ == '__main__':
     terminal = False
+    request = {}
     code = 0
     try:
         terminal = len(sys.argv) == 3 and sys.argv[1] == '--terminal'
         request = json.loads(sys.argv[2]) if terminal else json.load(sys.stdin)
         if terminal:
             # Never echo imported contents or secret values. Paths are reviewable.
-            print('Review operation:', json.dumps(request, indent=2), flush=True)
+            if request.get('action') not in portage_easy.CHANGES:
+                print('Review operation:', json.dumps(request, indent=2), flush=True)
             # Fail before asking for approval when there is nothing that could run.
             if request.get('action') == 'snapshot':
                 reason = core.snapshot_unavailable(*core.snapshot_context())
                 if reason:
                     raise Error(reason)
-            if request.get('action') not in {'creator-install', 'software-install', 'software-remove', 'software-flatpak-install', 'official', 'restic-check', 'restic-list'} and input('Type YES to approve: ') != 'YES':
+            if request.get('action') not in {*portage_easy.CHANGES, 'creator-install', 'software-flatpak-install', 'restic-check', 'restic-list'} and input('Type YES to approve: ') != 'YES':
                 raise Error('Cancelled before changes')
         if isinstance(request.get('_cancel_path'), str):
             CANCEL_PATH = Path(request['_cancel_path'])
-        # High-frequency samples do not create a persistent file per poll.
-        print(dispatch(request) if request.get('action') == 'sample' else core.execute(request, interactive=terminal))
+        # Samples and quick lookups run side by side and leave no log entry.
+        print(dispatch(request) if request.get('action') in {'sample', 'creator-plan', *portage_easy.READS} else core.execute(request, interactive=terminal))
     except Exception as error:
         print('Operation failed: ' + str(error), file=sys.stderr)
         code = 1
     finally:
-        if terminal and sys.stdin.isatty():
+        if terminal and sys.stdin.isatty() and not request.get('inline'):
             try:
                 input('Press Enter to close; persistent results are in View Logs…')
             except (EOFError, KeyboardInterrupt):

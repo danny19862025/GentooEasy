@@ -28,18 +28,6 @@ pub fn undo_toast(title: &str, undo: impl Fn() + 'static) {
     });
 }
 pub fn icon(name: &str) -> gtk::Image {
-    if name.eq_ignore_ascii_case(github::FEATURED_REPO) {
-        let bytes = glib::Bytes::from_static(include_bytes!("../assets/gentooeasy.svg"));
-        let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
-        if let Ok(pixbuf) =
-            gtk::gdk_pixbuf::Pixbuf::from_stream(&stream, gtk::gio::Cancellable::NONE)
-            && let Some(pixbuf) = pixbuf.scale_simple(32, 32, gtk::gdk_pixbuf::InterpType::Bilinear)
-        {
-            let image = gtk::Image::from_pixbuf(Some(&pixbuf));
-            image.set_widget_name("featured-gentooeasy-icon");
-            return image;
-        }
-    }
     let candidates: &[&str] = match name.to_lowercase().as_str() {
         "fish" => &["fish", "utilities-terminal-symbolic"],
         "ghostty" => &["com.mitchellh.ghostty", "utilities-terminal-symbolic"],
@@ -91,7 +79,9 @@ fn empty(entry: &gtk::Entry, tabs: &gtk::Stack) -> gtk::Box {
     let title = gtk::Label::new(Some("Search for apps, configs, drivers…"));
     title.add_css_class("title-2");
     body.append(&title);
-    body.append(&gtk::Label::new(Some("Discover your next Arch essential")));
+    body.append(&gtk::Label::new(Some(
+        "Find it, see what changes, then install it",
+    )));
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     chips.set_halign(gtk::Align::Center);
     let hyprland = gtk::Button::with_label("Hyprland");
@@ -128,40 +118,9 @@ fn empty(entry: &gtk::Entry, tabs: &gtk::Stack) -> gtk::Box {
     body.append(&setups);
     body
 }
-/// pacman returns download sizes in the repository metadata; never invent missing sizes.
-fn sizes(packages: &[Package]) -> std::collections::HashMap<String, String> {
-    let names: Vec<_> = packages
-        .iter()
-        .filter(|p| p.source == "Pacman")
-        .take(150)
-        .map(|p| p.name.as_str())
-        .collect();
-    let mut sizes = std::collections::HashMap::new();
-    if names.is_empty() {
-        return sizes;
-    }
-    let mut args = vec!["-Si", "--"];
-    args.extend(names);
-    if let Ok(data) = output("pacman", &args) {
-        let mut name = String::new();
-        for line in data.lines() {
-            if let Some((key, value)) = line.split_once(':') {
-                match key.trim() {
-                    "Name" => name = value.trim().into(),
-                    "Download Size" => {
-                        sizes.insert(name.clone(), value.trim().into());
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    sizes
-}
 /// Shared result renderer keeps source-specific actions consistent with keyboard activation.
 pub(super) fn result_row(
     p: Package,
-    size: &str,
     queue: &store::Queue,
     queue_run: &gtk::Button,
     status: &gtk::Label,
@@ -175,36 +134,25 @@ pub(super) fn result_row(
     row.set_title_lines(1);
     row.set_subtitle_lines(3);
     row.set_tooltip_text(Some(&format!("{} • {} • {}", p.name, p.version, p.remote)));
-    let origin = if p.source == "Pacman" {
-        "Official"
+    let origin = if p.source == "Overlay" {
+        format!("{} overlay", p.remote)
     } else {
-        &p.source
+        p.source.clone()
     };
-    if github::is_featured(&p) {
-        row.set_widget_name("featured-gentooeasy-repository");
-        row.add_css_class("featured-repository");
+    if p.source == "GitHub" {
         row.set_subtitle(&format!(
-            "{}\nGitHub • Featured • Danny’s repository",
-            p.description
-        ));
-    } else if p.source == "GitHub" {
-        row.set_subtitle(&format!(
-            "{}\nGitHub • {} • Root PKGBUILD",
+            "{}\nGitHub • {} • Overlay with extra packages",
             p.description, p.version
         ));
     } else {
         row.set_subtitle(&format!(
-            "{}\n{origin} • {} • {}",
+            "{}\n{origin} • {}{}",
             p.description,
-            size,
-            if p.installed {
-                "Installed"
-            } else {
-                "Not installed"
-            }
+            p.state,
+            if p.installed { " • Installed" } else { "" }
         ));
     }
-    row.add_prefix(&icon(&p.name));
+    row.add_prefix(&icon(p.name.rsplit('/').next().unwrap_or(&p.name)));
     if p.source != "GitHub" {
         row.add_suffix(&store::checkbox(&p, queue, queue_run));
     }
@@ -229,12 +177,18 @@ pub(super) fn result_row(
         permissions.connect_clicked(move |_| flatpak_permissions::open(&id, "--user"));
         row.add_suffix(&permissions);
     }
-    let button = gtk::Button::with_label(if github::is_featured(&p) {
-        "Open repository"
-    } else if p.installed {
+    if matches!(p.source.as_str(), "Gentoo" | "Overlay") {
+        let features = gtk::Button::from_icon_name("preferences-other-symbolic");
+        features.set_tooltip_text(Some("Choose optional features (USE flags)"));
+        features.set_valign(gtk::Align::Center);
+        let name = format!("{}::{}", p.name, p.remote);
+        features.connect_clicked(move |_| crate::portage::flags_window(&name));
+        row.add_suffix(&features);
+    }
+    let button = gtk::Button::with_label(if p.installed {
         "Installed"
     } else if p.source == "GitHub" {
-        "Clone & Build"
+        "Add overlay"
     } else {
         "Install"
     });
@@ -243,19 +197,11 @@ pub(super) fn result_row(
     button.add_css_class("suggested-action");
     let status = status.clone();
     button.connect_clicked(move |button| {
-        if github::is_featured(&p) {
-            if let Err(error) = gtk::gio::AppInfo::launch_default_for_uri(
-                "https://github.com/danny19862025/GentooEasy",
-                None::<&gtk::gio::AppLaunchContext>,
-            ) {
-                status.set_text(&format!("Could not open repository: {error}"));
-            }
-            return;
-        }
         let button = button.clone();
         let p = p.clone();
         let status = status.clone();
         confirm_install(p.clone(), move || match install(&p) {
+            Ok(()) if matches!(p.source.as_str(), "Gentoo" | "Overlay") => {}
             Ok(()) => {
                 button.set_sensitive(false);
                 button.set_label("Check terminal");
@@ -277,7 +223,7 @@ pub(super) fn result_row(
 fn source_content(name: &str) -> gtk::Box {
     let svg: Option<&'static [u8]> = match name {
         "GitHub" | "danny19862025" => Some(include_bytes!("../assets/github.svg")),
-        "Pacman" => Some(include_bytes!("../assets/gentooeasy.svg")),
+        "Gentoo" => Some(include_bytes!("../assets/gentooeasy.svg")),
         _ => None,
     };
     let image = svg
@@ -291,7 +237,7 @@ fn source_content(name: &str) -> gtk::Box {
         .unwrap_or_else(|| {
             gtk::Image::from_icon_name(match name {
                 "All" => "view-grid-symbolic",
-                "AUR" => "system-software-install-symbolic",
+                "Overlay" => "system-software-install-symbolic",
                 "Flatpak" => "package-x-generic-symbolic",
                 "Installed" => "emblem-ok-symbolic",
                 _ => "application-x-executable-symbolic",
@@ -342,7 +288,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
     run.set_visible(false);
     page.append(&run);
     let mut first: Option<gtk::ToggleButton> = None;
-    for (i, name) in ["All", "Pacman", "AUR", "Flatpak", "GitHub", "Installed"]
+    for (i, name) in ["All", "Gentoo", "Overlay", "Flatpak", "GitHub", "Installed"]
         .iter()
         .enumerate()
     {
@@ -443,7 +389,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
         s.set_text("Searching your software sources…");
         let selected = selected.get();
         let (tx, rx) = mpsc::channel();
-        let sources: Vec<_> = ["Pacman", "AUR", "Flatpak", "GitHub"]
+        let sources: Vec<_> = ["Gentoo", "Overlay", "Flatpak", "GitHub"]
             .into_iter()
             .enumerate()
             .filter(|(i, source)| {
@@ -464,19 +410,17 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
                 if selected == 5 {
                     packages.retain(|p| p.installed);
                 }
-                if source == "GitHub" {
-                    github::add_featured(&query, &mut packages);
+                // The Portage helper already ranks its results.
+                if matches!(source, "Flatpak" | "GitHub") {
+                    packages.sort_by_key(|p| {
+                        (
+                            !p.name.eq_ignore_ascii_case(&query),
+                            !p.name.to_lowercase().starts_with(&query.to_lowercase()),
+                            p.name.clone(),
+                        )
+                    });
                 }
-                packages.sort_by_key(|p| {
-                    (
-                        !github::is_featured(p),
-                        !p.name.eq_ignore_ascii_case(&query),
-                        !p.name.to_lowercase().starts_with(&query.to_lowercase()),
-                        p.name.clone(),
-                    )
-                });
-                let sizes = sizes(&packages);
-                let _ = tx.send((packages, errors, sizes));
+                let _ = tx.send((packages, errors));
             });
         }
         drop(tx);
@@ -495,7 +439,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
             if id != g.get() {
                 return glib::ControlFlow::Break;
             }
-            let (packages, errors, sizes) = match rx.try_recv() {
+            let (packages, errors) = match rx.try_recv() {
                 Ok(v) => v,
                 Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
                 Err(_) => {
@@ -527,11 +471,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
             ));
             for p in packages.into_iter().take(150usize.saturating_sub(shown)) {
                 shown += 1;
-                let size = sizes
-                    .get(&p.name)
-                    .map(String::as_str)
-                    .unwrap_or("Size unavailable");
-                let (row, button) = result_row(p, size, &queue, &queue_run, &s);
+                let (row, button) = result_row(p, &queue, &queue_run, &s);
                 actions.borrow_mut().push(button);
                 l.append(&row);
             }
@@ -623,13 +563,13 @@ pub fn onboarding(
         .build();
     let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
     system_tools::margins(&body);
-    body.append(&label("Make Arch feel like home", "title-1"));
+    body.append(&label("Make Gentoo feel like home", "title-1"));
     body.append(&label("Follow these steps at your own pace.", "subtitle"));
     let group = adw::PreferencesGroup::new();
     for (title, subtitle, icon_name) in [
         (
-            "1. Setup paru / yay",
-            "Install an AUR helper and enable Flathub",
+            "1. Set up the tools",
+            "Add overlays, cleanup tools and Flathub",
             "system-software-install-symbolic",
         ),
         (
@@ -653,7 +593,7 @@ pub fn onboarding(
     body.append(&group);
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     for (name, index) in [
-        ("Setup helper", 0),
+        ("Set up tools", 0),
         ("Browse configs", 1),
         ("Review updates", 2),
         ("Skip", 3),

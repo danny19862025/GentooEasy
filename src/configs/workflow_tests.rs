@@ -261,13 +261,10 @@ fn setup_fixture(temp: &Temp) -> (PathBuf, PathBuf, PathBuf) {
         std::os::unix::fs::symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
     }
     executable(&bin.join("sudo"), "#!/bin/bash\n\"$@\"\n");
-    executable(
-        &bin.join("pacman"),
-        "#!/bin/bash\nprintf 'install\\n' >> \"$TEST_ROOT/trace\"\nif [[ ${FAIL_INSTALL:-0} == 1 ]]; then exit 1; fi\nfor command in fish starship ghostty fastfetch; do printf '#!/bin/bash\\nexit 0\\n' > \"$TEST_ROOT/bin/$command\"; /usr/bin/chmod 700 \"$TEST_ROOT/bin/$command\"; done\n",
-    );
+    // The app itself: `--install` hands packages to Portage, `--config-apply-job` applies.
     executable(
         &bin.join("apply"),
-        "#!/bin/bash\nprintf 'apply\\n' >> \"$TEST_ROOT/trace\"\n[[ ${FAIL_APPLY:-0} != 1 ]]\n",
+        "#!/bin/bash\nif [[ $1 == --install ]]; then\n  printf 'install\\n' >> \"$TEST_ROOT/trace\"; printf '%s\\n' \"${@:2}\" > \"$TEST_ROOT/packages\"\n  if [[ ${FAIL_INSTALL:-0} == 1 ]]; then exit 1; fi\n  for command in fish starship ghostty fastfetch; do printf '#!/bin/bash\\nexit 0\\n' > \"$TEST_ROOT/bin/$command\"; /usr/bin/chmod 700 \"$TEST_ROOT/bin/$command\"; done\n  exit 0\nfi\nprintf 'apply\\n' >> \"$TEST_ROOT/trace\"\n[[ ${FAIL_APPLY:-0} != 1 ]]\n",
     );
     executable(
         &bin.join("chsh"),
@@ -342,6 +339,10 @@ fn setup_chain_installs_then_applies_then_changes_shell_and_stops_on_failures() 
             String::from_utf8_lossy(&output.stdout)
         );
         assert!(trace.starts_with("install\n"));
+        assert_eq!(
+            fs::read_to_string(temp.0.join("packages")).unwrap(),
+            "app-shells/fish\napp-shells/starship\ngui-terms/ghostty\napp-misc/fastfetch\n"
+        );
         assert_eq!(trace.contains("apply"), scenario != "install-fails");
         assert_eq!(
             trace.contains("chsh"),
@@ -667,7 +668,7 @@ fn github_import_rejects_other_hosts_options_and_traversal_before_network() {
 fn github_import_roundtrips_text_binary_dependencies_and_repo_files_without_network() {
     let temp = Temp::new();
     let program = temp.0.join("gh");
-    let manifest = serde_json::json!({"format_version":1,"name":"Imported Fish","dependencies":["fish", "evil-command"],"files":[{"gist_file":"config.fish","config_path":"fish/config.fish","encoding":"utf-8"},{"gist_file":"image.b64","config_path":"fastfetch/arch.png","encoding":"base64"}]});
+    let manifest = serde_json::json!({"format_version":1,"name":"Imported Fish","dependencies":["fish", "evil-command"],"files":[{"gist_file":"config.fish","config_path":"fish/config.fish","encoding":"utf-8"},{"gist_file":"image.b64","config_path":"fastfetch/logo.png","encoding":"base64"}]});
     fs::write(temp.0.join("gentooeasy-preset.json"), manifest.to_string()).unwrap();
     fs::write(temp.0.join("config.fish"), "set -g greeting hello\n").unwrap();
     fs::write(temp.0.join("image.b64"), "AAECAw==").unwrap();

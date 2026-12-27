@@ -32,7 +32,7 @@ struct Preset {
 const PRESETS: &[Preset] = &[
     Preset {
         id: "fastfetch",
-        name: "Fastfetch · Arch dashboard",
+        name: "Fastfetch · Dashboard",
         command: "fastfetch",
         description: "Your saved hardware, system, and terminal layout with a portable ASCII logo.",
         instructions: "Run fastfetch to see the result. Edit fastfetch/config.jsonc to change modules, labels, and colors. A Nerd Font displays the icons correctly.",
@@ -44,19 +44,19 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "fastfetch",
-        name: "Fastfetch · Arch image",
+        name: "Fastfetch · Image logo",
         command: "fastfetch",
-        description: "The image-logo variant from your notes, with your Arch PNG included.",
+        description: "The image-logo variant from your notes, with the Gentoo Easy logo included.",
         instructions: "Run fastfetch in Kitty to see the image. Other terminals may show text only. The image path is set automatically for your config folder. This replaces the same config as the ASCII preset.",
-        source: "notes_configs/nix_os_config/fastfetch3 + ~/.config/fastfetch/arch.png",
+        source: "notes_configs/nix_os_config/fastfetch3 + ~/.config/fastfetch/logo.png",
         files: &[
             (
                 "fastfetch/config.jsonc",
                 include_bytes!("../presets/fastfetch/image.jsonc"),
             ),
             (
-                "fastfetch/arch.png",
-                include_bytes!("../presets/fastfetch/arch.png"),
+                "fastfetch/logo.png",
+                include_bytes!("../presets/fastfetch/logo.png"),
             ),
         ],
     },
@@ -130,7 +130,7 @@ const PRESETS: &[Preset] = &[
         name: "Hyprland · Desktop preset",
         command: "Hyprland",
         description: "Your rounded windows, blue/pink borders, blur, smooth animations, natural scrolling, and Super-key shortcuts, migrated to Lua.",
-        instructions: "For Hyprland 0.55+ (Arch currently provides 0.56). Install & Apply saves hypr/hyprland.lua with a backup. If Hyprland is already running it may reload automatically. Otherwise, save your work, log out, and choose Hyprland from your login screen. This app does not log you out or start a nested desktop. Super+Q opens a terminal, Super+R the launcher, Super+E files, Super+C closes a window; Super+1–0 switches workspaces. Use Setup guide for dependencies and customization.",
+        instructions: "For Hyprland 0.55+. Gentoo does not carry Hyprland itself; add an overlay that does, such as hyproverlay, before you use Install & Apply. Install & Apply saves hypr/hyprland.lua with a backup. If Hyprland is already running it may reload automatically. Otherwise, save your work, log out, and choose Hyprland from your login screen. This app does not log you out or start a nested desktop. Super+Q opens a terminal, Super+R the launcher, Super+E files, Super+C closes a window; Super+1–0 switches workspaces. Use Setup guide for dependencies and customization.",
         source: "Projects/dotfiles/dotfiles/hypr/hyprland.conf, migrated using the upstream Hyprland 0.56.2 example",
         files: &[(
             "hypr/hyprland.lua",
@@ -557,7 +557,7 @@ fn show_result(preset: &Preset, parent: &gtk::ApplicationWindow) -> Result<(), S
         text_window(
             parent,
             "Hyprland setup guide",
-            "Hyprland · Desktop preset\n\n1. Click Install & Apply. Confirm the package transaction in the terminal.\n2. Review the diff and apply. Your previous hypr/hyprland.lua is backed up. An existing legacy hyprland.conf is left in place; modern Hyprland uses the Lua file.\n3. Save your work, log out, and select Hyprland on your login screen. Gentoo Easy does not switch desktops automatically. On an active Hyprland session, config changes may reload immediately.\n\nShortcuts\nSuper+Q: Ghostty, with Kitty fallback\nSuper+C: close window\nSuper+E: Thunar, with Dolphin fallback\nSuper+R or Super+Space: Wofi launcher\nSuper+V: toggle floating window\nSuper+Shift+V: clipboard history\nSuper+arrows: focus; Super+Shift+arrows: move window\nSuper+1–0: workspace; add Shift to move a window there\nSuper+M: leave the Hyprland session\nPrint: capture a selected region to the clipboard\n\nCustomize ~/.config/hypr/hyprland.lua. Terminal, file manager and launcher commands are at the top; gaps, colors, blur, animations and touchpad settings follow. Change monitor scale if needed. Optional tools start only when installed. No wallpaper, AGS widgets, or pywal cache paths are required. Existing Waybar configuration is used if present.\n\nInstall tools includes Hyprland, Kitty, Wofi, Thunar, Waybar, SwayNC, the Hyprland portal and polkit agent, clipboard/screenshot tools, WirePlumber and brightnessctl. Installation may update your Arch system.\n\nCheck an installed version with Hyprland --version. See https://wiki.hypr.land/configuring/ for current configuration documentation. Use Restore backup to revert the saved Lua config. A full Hyprland session is needed to test compositor behavior.",
+            "Hyprland · Desktop preset\n\nGentoo and GURU do not carry Hyprland. Add an overlay that provides it first, for example: sudo eselect repository enable hyproverlay && sudo emaint sync -r hyproverlay\n\n1. Click Install & Apply. Confirm the package transaction in the terminal.\n2. Review the diff and apply. Your previous hypr/hyprland.lua is backed up. An existing legacy hyprland.conf is left in place; modern Hyprland uses the Lua file.\n3. Save your work, log out, and select Hyprland on your login screen. Gentoo Easy does not switch desktops automatically. On an active Hyprland session, config changes may reload immediately.\n\nShortcuts\nSuper+Q: Ghostty, with Kitty fallback\nSuper+C: close window\nSuper+E: Thunar, with Dolphin fallback\nSuper+R or Super+Space: Wofi launcher\nSuper+V: toggle floating window\nSuper+Shift+V: clipboard history\nSuper+arrows: focus; Super+Shift+arrows: move window\nSuper+1–0: workspace; add Shift to move a window there\nSuper+M: leave the Hyprland session\nPrint: capture a selected region to the clipboard\n\nCustomize ~/.config/hypr/hyprland.lua. Terminal, file manager and launcher commands are at the top; gaps, colors, blur, animations and touchpad settings follow. Change monitor scale if needed. Optional tools start only when installed. No wallpaper, AGS widgets, or pywal cache paths are required. Existing Waybar configuration is used if present.\n\nInstall tools includes Hyprland, Kitty, Wofi, Thunar, Waybar, SwayNC, the Hyprland portal and polkit agent, clipboard/screenshot tools, WirePlumber and brightnessctl. Installation may update your Arch system.\n\nCheck an installed version with Hyprland --version. See https://wiki.hypr.land/configuring/ for current configuration documentation. Use Restore backup to revert the saved Lua config. A full Hyprland session is needed to test compositor behavior.",
         );
         Ok(())
     } else {
@@ -717,7 +717,7 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::Box {
                 for (name, bytes) in preset.files {
                     text.push_str(&format!("\n──── {name} ────\n"));
                     if name.ends_with(".png") {
-                        text.push_str("Bundled Arch logo image\n");
+                        text.push_str("Bundled logo image\n");
                     } else {
                         text.push_str(
                             &String::from_utf8_lossy(bytes).replace(
@@ -1002,7 +1002,7 @@ mod tests {
             fs::read(root.join("fastfetch/config.jsonc")).unwrap(),
             ascii
         );
-        assert!(!root.join("fastfetch/arch.png").exists());
+        assert!(!root.join("fastfetch/logo.png").exists());
         assert_eq!(latest_backup("fastfetch", &backups).unwrap(), first);
     }
 }

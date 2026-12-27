@@ -26,20 +26,35 @@ if ! flock -n 9; then summary+=('Another config setup is running. Finish it firs
 printf 'Gentoo Easy — Config setup\nReview package and password prompts in this terminal.\n'
 dependency_met() {
     command -v "$1" >/dev/null 2>&1 && return 0
-    case "$1" in xdg-desktop-portal-hyprland|hyprpolkitagent) pacman -Q "$1" >/dev/null 2>&1 ;; *) return 1 ;; esac
+    case "$1" in xdg-desktop-portal-hyprland|hyprpolkitagent) compgen -G "/var/db/pkg/*/$1-[0-9]*" >/dev/null ;; *) return 1 ;; esac
 }
 missing=()
 for dependency in "${dependencies[@]}"; do
     case "$dependency" in fish|starship|ghostty|fastfetch|kitty|Hyprland|nvim|tmux|waybar|rofi|wofi|btop|thunar|swaync|xdg-desktop-portal-hyprland|hyprpolkitagent|wl-copy|cliphist|grim|slurp|wpctl|brightnessctl) ;; *) summary+=('Invalid setup dependency.'); finish 1 ;; esac
     if ! dependency_met "$dependency"; then
-        case "$dependency" in Hyprland) package=hyprland ;; nvim) package=neovim ;; wl-copy) package=wl-clipboard ;; wpctl) package=wireplumber ;; *) package=$dependency ;; esac
+        case "$dependency" in
+            fish|starship) package=app-shells/$dependency ;;
+            ghostty) package=gui-terms/ghostty ;;
+            kitty) package=x11-terms/kitty ;;
+            fastfetch|tmux|cliphist|brightnessctl) package=app-misc/$dependency ;;
+            nvim) package=app-editors/neovim ;;
+            waybar|wofi|swaync|grim|slurp) package=gui-apps/$dependency ;;
+            wl-copy) package=gui-apps/wl-clipboard ;;
+            rofi) package=x11-misc/rofi ;;
+            btop) package=sys-process/btop ;;
+            thunar) package=xfce-base/thunar ;;
+            wpctl) package=media-video/wireplumber ;;
+            Hyprland) package=gui-wm/hyprland ;;
+            xdg-desktop-portal-hyprland) package=gui-libs/$dependency ;;
+            hyprpolkitagent) package=sys-auth/$dependency ;;
+        esac
         missing+=("$package")
     fi
 done
 if (( ${#missing[@]} > 0 )); then
     if [[ "$install_missing" == true ]]; then
-        printf '\nInstalling missing apps (includes Arch system update): %s\n' "${missing[*]}"
-        if sudo pacman -Syu --needed -- "${missing[@]}" 9>&-; then
+        printf '\nMissing apps to install: %s\n' "${missing[*]}"
+        if "$binary" --install "${missing[@]}" 9>&-; then
             for dependency in "${dependencies[@]}"; do
                 if ! dependency_met "$dependency"; then summary+=("Dependency still unavailable: $dependency; configs were not changed"); finish 1; fi
             done

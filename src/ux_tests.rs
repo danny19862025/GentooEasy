@@ -55,28 +55,6 @@ fn native_search_and_guided_flows() {
     win.set_child(Some(&overlay));
     win.present();
     pump(Duration::from_millis(300));
-    let proceeded = std::rc::Rc::new(std::cell::Cell::new(false));
-    let result = proceeded.clone();
-    confirm_upgrade(true, move || result.set(true));
-    pump(Duration::from_millis(100));
-    assert!(!proceeded.get());
-    let confirmation = gtk::Window::list_toplevels()
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::MessageDialog>().ok())
-        .find(|w| w.is_visible())
-        .expect("system upgrade confirmation");
-    assert_eq!(
-        confirmation.text().as_deref(),
-        Some("This will upgrade your whole system")
-    );
-    descendants(&confirmation)
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .find(|b| b.label().as_deref() == Some("Cancel"))
-        .unwrap()
-        .emit_clicked();
-    pump(Duration::from_millis(100));
-    assert!(!proceeded.get(), "Cancel must not start installation");
     let shortcuts = descendants(&page)
         .into_iter()
         .find(|w| w.widget_name() == "setup-shortcuts")
@@ -178,12 +156,12 @@ fn native_search_and_guided_flows() {
         profile.uri(),
         "https://github.com/danny19862025?tab=repositories"
     );
-    let pacman = widgets
+    let gentoo = widgets
         .iter()
         .filter_map(|w| w.clone().downcast::<gtk::ToggleButton>().ok())
-        .find(|b| b.widget_name() == "source-pacman")
+        .find(|b| b.widget_name() == "source-gentoo")
         .unwrap();
-    pacman.set_active(true);
+    gentoo.set_active(true);
     entry.set_text("fire");
     pump(Duration::from_millis(300));
     entry.set_text("ghost");
@@ -193,11 +171,11 @@ fn native_search_and_guided_flows() {
         .unwrap()
         .downcast::<adw::ActionRow>()
         .unwrap();
-    assert_eq!(row.title(), "ghostty");
+    assert_eq!(row.title(), "gui-terms/ghostty");
     assert!(
         row.subtitle()
             .unwrap()
-            .contains("Official • 120 KiB • Installed")
+            .contains("Gentoo • 1.2.3 • Ready-made • Installed")
     );
     assert!(
         list.row_at_index(1).is_none(),
@@ -262,7 +240,9 @@ fn native_search_and_guided_flows() {
         .map(|row| row.title().to_string())
         .collect();
     assert!(
-        titles.iter().any(|s| s.contains("Found 2 Pacman + 1 AUR")),
+        titles
+            .iter()
+            .any(|s| s.contains("2 Gentoo packages, 1 built here")),
         "{titles:?}"
     );
     dialog.close();
@@ -352,7 +332,7 @@ fn native_search_and_guided_flows() {
     about_window.downcast::<gtk::Window>().unwrap().close();
     widgets
         .iter()
-        .find(|w| w.widget_name() == "find-orphans")
+        .find(|w| w.widget_name() == "find-unused-packages")
         .unwrap()
         .clone()
         .downcast::<gtk::Button>()
@@ -361,12 +341,12 @@ fn native_search_and_guided_flows() {
     pump(Duration::from_millis(300));
     let orphans = gtk::Window::list_toplevels()
         .into_iter()
-        .find(|w| w.widget_name() == "orphan-cleaner-window")
+        .find(|w| w.widget_name() == "unused-packages-window")
         .unwrap();
     assert!(
         !descendants(&orphans)
             .iter()
-            .find(|w| w.widget_name() == "remove-selected-orphans")
+            .find(|w| w.widget_name() == "remove-selected-unused")
             .unwrap()
             .is_sensitive()
     );
@@ -441,39 +421,18 @@ fn native_search_and_guided_flows() {
             .find(|w| w.widget_name() == name)
             .unwrap()
     };
-    if std::env::var("GENTOOEASY_BROKEN_REPO").as_deref() == Ok("1") {
-        assert!(
-            ring("installed-ring-pacman")
-                .tooltip_text()
-                .unwrap()
-                .contains("3 of 3 installed entries (100%)")
-        );
-        assert!(
-            ring("installed-ring-aur")
-                .tooltip_text()
-                .unwrap()
-                .contains("included in the Pacman total")
-        );
-        assert!(
-            installed_widgets
-                .iter()
-                .filter_map(|w| w.clone().downcast::<gtk::Label>().ok())
-                .any(|l| l.text().contains("missing required signature"))
-        );
-    } else {
-        assert!(
-            ring("installed-ring-pacman")
-                .tooltip_text()
-                .unwrap()
-                .contains("2 of 3 installed entries (67%)")
-        );
-        assert!(
-            ring("installed-ring-aur")
-                .tooltip_text()
-                .unwrap()
-                .contains("1 of 3 installed entries (33%)")
-        );
-    }
+    assert!(
+        ring("installed-ring-gentoo")
+            .tooltip_text()
+            .unwrap()
+            .contains("2 of 3 installed entries (67%)")
+    );
+    assert!(
+        ring("installed-ring-overlay")
+            .tooltip_text()
+            .unwrap()
+            .contains("1 of 3 installed entries (33%)")
+    );
     assert!(
         installed_widgets
             .iter()
@@ -504,71 +463,23 @@ fn native_search_and_guided_flows() {
             source: "GitHub".into(),
             remote: String::new(),
             installed: false,
+            state: String::new(),
         },
-        "Size unavailable",
         &queue,
         &queue_run,
         &card_status,
     );
-    assert_eq!(build.label().as_deref(), Some("Clone & Build"));
+    assert_eq!(build.label().as_deref(), Some("Add overlay"));
     assert!(build.is_sensitive());
     build.emit_clicked();
     pump(Duration::from_millis(100));
-    let warning = gtk::Window::list_toplevels()
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::MessageDialog>().ok())
-        .find(|w| w.is_visible())
-        .expect("GitHub build warning");
-    assert_eq!(
-        warning.text().as_deref(),
-        Some("Review this GitHub package before building")
-    );
-    assert!(
-        warning
-            .secondary_text()
-            .unwrap()
-            .contains("danny19862025/dotfiles")
-    );
-    assert!(warning.secondary_text().unwrap().contains("arbitrary code"));
-    descendants(&warning)
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .find(|b| b.label().as_deref() == Some("Cancel"))
-        .unwrap()
-        .emit_clicked();
-    pump(Duration::from_millis(100));
     assert!(build.is_sensitive());
-    assert_eq!(build.label().as_deref(), Some("Clone & Build"));
-    let continued = std::rc::Rc::new(std::cell::Cell::new(false));
-    let result = continued.clone();
-    confirm_install(
-        Package {
-            name: "test/repo".into(),
-            ..github::featured()
-        },
-        move || result.set(true),
-    );
-    pump(Duration::from_millis(100));
-    assert!(!continued.get());
-    let warning = gtk::Window::list_toplevels()
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::MessageDialog>().ok())
-        .find(|w| w.is_visible())
-        .unwrap();
-    descendants(&warning)
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .find(|b| b.label().as_deref() == Some("Review and continue"))
-        .unwrap()
-        .emit_clicked();
-    pump(Duration::from_millis(100));
-    assert!(continued.get());
     assert_eq!(github_row.title(), "danny19862025/dotfiles");
     assert!(
         github_row
             .subtitle()
             .unwrap()
-            .contains("GitHub • ★ 12 • Root PKGBUILD")
+            .contains("GitHub • ★ 12 • Overlay with extra packages")
     );
     assert!(
         descendants(&github_row)
@@ -594,9 +505,6 @@ fn native_search_and_guided_flows() {
         .find(|stack| stack.child_by_name("results").is_some())
         .unwrap();
     list.append(&github_row);
-    let (featured_row, _) =
-        ux::result_row(github::featured(), "", &queue, &queue_run, &card_status);
-    list.prepend(&featured_row);
     states.set_visible_child_name("results");
     pump(Duration::from_millis(150));
     if let Ok(path) = std::env::var("GENTOOEASY_UI_SCREENSHOT") {

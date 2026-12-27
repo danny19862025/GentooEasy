@@ -1044,7 +1044,8 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        let path = std::env::var("GENTOOEASY_SHOT").unwrap_or("/tmp/gentooeasy-fastfetch.png".into());
+        let path =
+            std::env::var("GENTOOEASY_SHOT").unwrap_or("/tmp/gentooeasy-fastfetch.png".into());
         window
             .renderer()
             .unwrap()

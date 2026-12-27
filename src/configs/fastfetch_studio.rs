@@ -808,7 +808,7 @@ impl Controls {
                     .selected_item()
                     .and_downcast::<gtk::StringObject>()
                     .map(|s| s.string().to_string())
-                    .unwrap_or_else(|| "Arch".into());
+                    .unwrap_or_else(|| "Gentoo".into());
                 Logo::Distro {
                     name,
                     colors: self

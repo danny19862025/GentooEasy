@@ -8,7 +8,7 @@ pub fn page(parent: &gtk::ApplicationWindow) -> gtk::ScrolledWindow {
     system_tools::margins(&body);
     body.append(&label("One-Click Gaming Setup", "heading"));
     let note = label(
-        "Choose your gaming apps. Installation uses official Arch packages and approved Flathub fallbacks. You review system upgrades and package-manager prompts here; administrator authentication opens graphically. Existing graphics drivers and user configurations are preserved.",
+        "Choose your gaming apps. Gentoo packages come first. Apps that Gentoo does not carry, such as Steam, come from Flathub. You see every change and approve it here; administrator authentication opens graphically. Existing graphics drivers and user configurations are preserved.",
         "subtitle",
     );
     note.set_wrap(true);

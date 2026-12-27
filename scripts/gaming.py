@@ -1,7 +1,7 @@
-"""Gaming backend. JSON-lines protocol; no GTK, shell execution, or AUR helpers.
+"""Gaming backend. JSON-lines protocol; no GTK and no shell execution.
 
 Requests on stdin: {"answer": "..."}, {"cancel": true}.
-Pacman remains interactive: every answer comes from the user, never defaults here.
+Portage remains interactive: every answer comes from the user, never defaults here.
 """
 import fcntl
 import glob
@@ -19,21 +19,27 @@ import subprocess
 import sys
 import threading
 
+import management as core
+import portage_easy
+
+# id, title, Gentoo packages, Flathub app, recommended
 CATALOG = [
-    ('steam', 'Steam', ['steam'], 'com.valvesoftware.Steam', True),
-    ('heroic', 'Heroic Games Launcher', ['heroic-games-launcher'], 'com.heroicgameslauncher.hgl', True),
-    ('lutris', 'Lutris', ['lutris'], 'net.lutris.Lutris', True),
-    ('faugus', 'Faugus Launcher (optional)', ['faugus-launcher'], 'io.github.Faugus.faugus-launcher', False),
-    ('mangohud', 'MangoHud', ['mangohud', 'lib32-mangohud'], None, True),
-    ('goverlay', 'GOverlay (advanced)', ['goverlay'], None, False),
-    ('gamescope', 'Gamescope (advanced)', ['gamescope'], None, False),
-    ('gamemode', 'GameMode', ['gamemode', 'lib32-gamemode'], None, True),
-    ('wine', 'Wine and Winetricks (advanced)', ['wine', 'winetricks'], None, False),
-    ('protontricks', 'Protontricks (advanced)', ['protontricks'], 'com.github.Matoking.protontricks', False),
-    ('umu', 'UMU Launcher (advanced)', ['umu-launcher'], None, False),
-    ('vulkan', 'Vulkan tools and dependencies', ['vulkan-tools', 'vulkan-icd-loader', 'lib32-vulkan-icd-loader'], None, True),
+    ('steam', 'Steam', ['games-util/steam-launcher'], 'com.valvesoftware.Steam', True),
+    ('heroic', 'Heroic Games Launcher', ['games-util/heroic-bin'], 'com.heroicgameslauncher.hgl', True),
+    ('lutris', 'Lutris', ['games-util/lutris'], 'net.lutris.Lutris', True),
+    ('faugus', 'Faugus Launcher (optional)', ['games-util/faugus-launcher'], 'io.github.Faugus.faugus-launcher', False),
+    ('mangohud', 'MangoHud', ['games-util/mangohud'], None, True),
+    ('goverlay', 'GOverlay (advanced)', ['games-util/goverlay'], None, False),
+    ('gamescope', 'Gamescope (advanced)', ['gui-wm/gamescope'], None, False),
+    ('gamemode', 'GameMode', ['games-util/gamemode'], None, True),
+    ('wine', 'Wine and Winetricks (advanced)', ['virtual/wine', 'app-emulation/winetricks'], None, False),
+    ('protontricks', 'Protontricks (advanced)', ['app-emulation/protontricks'], 'com.github.Matoking.protontricks', False),
+    ('umu', 'UMU Launcher (advanced)', ['games-util/umu-launcher'], None, False),
+    ('vulkan', 'Vulkan tools and dependencies', ['dev-util/vulkan-tools', 'media-libs/vulkan-loader'], None, True),
 ]
-OFFICIAL = ('core', 'extra', 'multilib')
+# As root through the graphical password prompt, never through a terminal fallback.
+ADMIN = ('pkexec', '--disable-internal-agent')
+FLATPAK = 'sys-apps/flatpak'
 
 
 def emit(**event):
@@ -50,21 +56,17 @@ def query(*args):
 
 def supported(text):
     fields = dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
-    return fields.get('ID', '').strip('"') == 'arch' or 'arch' in fields.get('ID_LIKE', '').strip('"').split()
+    return fields.get('ID', '').strip('"\'') == 'gentoo' or 'gentoo' in fields.get('ID_LIKE', '').strip('"\'').split()
 
 
 def graphics(devices):
     """Require an existing bound driver; never select or replace kernel drivers."""
-    packages = ['pciutils', 'vulkan-tools', 'vulkan-icd-loader', 'lib32-vulkan-icd-loader']
+    packages = ['sys-apps/pciutils', 'dev-util/vulkan-tools', 'media-libs/vulkan-loader']
     for vendor, driver in devices:
-        if vendor == '0x1002' and driver == 'amdgpu':
-            packages += ['mesa', 'lib32-mesa', 'vulkan-radeon', 'lib32-vulkan-radeon']
-        elif vendor == '0x8086' and driver in ('i915', 'xe'):
-            packages += ['mesa', 'lib32-mesa', 'vulkan-intel', 'lib32-vulkan-intel']
-        elif vendor == '0x10de' and driver == 'nvidia':
-            packages += ['nvidia-utils', 'lib32-nvidia-utils']
-        elif vendor == '0x10de' and driver == 'nouveau':
-            packages += ['mesa', 'lib32-mesa', 'vulkan-nouveau', 'lib32-vulkan-nouveau']
+        if (vendor, driver) in {('0x1002', 'amdgpu'), ('0x8086', 'i915'), ('0x8086', 'xe'), ('0x10de', 'nouveau')}:
+            packages.append('media-libs/mesa')
+        elif (vendor, driver) == ('0x10de', 'nvidia'):
+            packages.append('x11-drivers/nvidia-drivers')
         else:
             raise RuntimeError(f'Unsupported GPU/driver {vendor}/{driver or "unbound"}. Configure a working Vulkan driver first; Gentoo Easy will not replace it.')
     if not devices:
@@ -83,10 +85,7 @@ def devices():
 
 
 def installed():
-    code, text, error = query('pacman', '-Qq')
-    if code:
-        raise RuntimeError(f'Cannot read installed packages: {error}')
-    native = set(text.splitlines())
+    native = set(core.installed_names())
     flat = set()
     if shutil.which('flatpak'):
         for scope in ('--user', '--system'):
@@ -97,105 +96,62 @@ def installed():
     return native, flat
 
 
-def repositories():
-    code, text, error = query('pacman-conf', '--repo-list')
-    if code:
-        raise RuntimeError(f'Cannot inspect active repositories: {error}')
-    return text.splitlines()
-
-
-def availability():
+def availability(names=None):
+    """'ready' packages install as they are; 'blocked' ones need a setting first."""
+    _, tree, _ = portage_easy.databases()
+    if names is None:
+        names = {name for item in CATALOG for name in item[2]} | {FLATPAK}
     result = {}
-    for repo in repositories():
-        if repo not in OFFICIAL:
-            continue
-        code, text, error = query('pacman', '-Sl', repo)
-        if code:
-            raise RuntimeError(f'Cannot validate {repo}: {error}. Refresh the system databases and retry.')
-        for line in text.splitlines():
-            fields = line.split()
-            if len(fields) >= 3 and fields[0] == repo:
-                result.setdefault(fields[1], repo + '/' + fields[1])
+    for name in names:
+        if tree.xmatch('bestmatch-visible', name):
+            result[name] = 'ready'
+        elif tree.cp_list(name):
+            result[name] = 'blocked'
     return result
 
 
 def plan(selected, native, flat, available, dependencies):
-    targets, fallbacks, missing = [], [], []
+    """Gentoo packages first, Flathub when Gentoo has no ready package."""
+    targets, fallbacks, missing = [p for p in dependencies if p not in native], [], []
     for key, title, packages, app, _ in CATALOG:
-        if key not in selected:
-            continue
-        if all(p in native for p in packages) or (app and app in flat):
+        if key not in selected or all(p in native for p in packages) or (app and app in flat):
             continue
         needed = [p for p in packages if p not in native]
-        if all(p in available for p in needed):
+        if all(available.get(p) == 'ready' for p in needed):
             targets += needed
         elif app:
             fallbacks.append((title, app))
+        elif all(p in available for p in needed):
+            targets += needed
         else:
-            missing += [p for p in needed if p not in available]
-    targets += [p for p in dependencies if p not in native]
-    missing += [p for p in targets if p not in available]
-    if missing:
-        raise RuntimeError('Unavailable official packages: ' + ', '.join(sorted(set(missing))) + '. No untrusted repository or AUR fallback is used.')
-    if fallbacks and 'flatpak' not in native:
-        if 'flatpak' not in available:
-            raise RuntimeError('Flatpak is unavailable in official repositories.')
-        targets.append('flatpak')
-    return [available[p] for p in dict.fromkeys(targets)], fallbacks
+            missing.append(title)
+    if fallbacks and FLATPAK not in native:
+        targets.insert(0, FLATPAK)
+    return list(dict.fromkeys(targets)), fallbacks, missing
 
 
-def needs_multilib(selected, native, flat, dependencies):
-    needed = [p for p in dependencies if p not in native]
-    for key, _, packages, app, _ in CATALOG:
-        if key in selected and not (app and app in flat):
-            needed += [p for p in packages if p not in native]
-    return any(p in ('steam', 'umu-launcher') or p.startswith('lib32-') for p in needed)
-
-
-def validate_nvidia_pair(native, available, dependencies):
-    if 'nvidia-utils' not in dependencies or 'lib32-nvidia-utils' in native:
-        return
-    target = available.get('lib32-nvidia-utils')
-    if not target:
-        return  # planner reports the unavailable library
-    code, current, error = query('pacman', '-Q', 'nvidia-utils')
-    code2, info, error2 = query('pacman', '-Si', target)
-    version = next((line.split(':', 1)[1].strip() for line in info.splitlines() if line.startswith('Version') and ':' in line), '')
-    current = current.split()
-    def upstream(value):
-        return value.split(':')[-1].rsplit('-', 1)[0]
-    if code or code2 or len(current) != 2 or not version or upstream(current[1]) != upstream(version):
-        raise RuntimeError('The official 32-bit NVIDIA library does not match the installed NVIDIA userspace. Update your existing driver stack first, restart if required, then retry. No graphics driver was replaced. ' + error + error2)
-
-
-# Runs only after a dedicated GUI permission prompt and polkit authentication.
-# Compare the exact inspected content, preserve permissions, and retain a backup.
-MULTILIB_HELPER = r'''
-import os, pathlib, re, stat, sys, tempfile
-p = pathlib.Path('/etc/pacman.conf')
-if p.is_symlink(): raise SystemExit('Refusing symlink pacman.conf')
-old = p.read_text()
-metadata = p.stat()
-if old != sys.argv[1]: raise SystemExit('pacman.conf changed; run setup again')
-pattern = r'(?m)^#[ \t]*\[multilib\][ \t]*\n#[ \t]*(Include[ \t]*=[ \t]*/etc/pacman.d/mirrorlist)[ \t]*$'
-new, count = re.subn(pattern, r'[multilib]\n\1', old)
-if count != 1: raise SystemExit('Enable multilib manually: standard commented section not found')
-backup = p.with_name('pacman.conf.gentooeasy-gaming.bak')
-with backup.open('x') as f:
-    os.fchmod(f.fileno(), stat.S_IMODE(metadata.st_mode))
-    os.fchown(f.fileno(), metadata.st_uid, metadata.st_gid)
-    f.write(old); f.flush(); os.fsync(f.fileno())
-fd, name = tempfile.mkstemp(prefix='.pacman.conf.gentooeasy-', dir='/etc')
-try:
-    with os.fdopen(fd, 'w') as f:
-        os.fchmod(f.fileno(), stat.S_IMODE(metadata.st_mode))
-        os.fchown(f.fileno(), metadata.st_uid, metadata.st_gid)
-        f.write(new); f.flush(); os.fsync(f.fileno())
-    if p.is_symlink() or p.read_text() != old: raise SystemExit('pacman.conf changed during setup; refusing overwrite')
-    os.replace(name, p)
-finally:
-    if os.path.exists(name): os.unlink(name)
-'''
+def install_packages(session, names):
+    """Show Portage's plan, save approved settings, then let Portage ask once more."""
+    for _ in range(6):
+        session.checkpoint()
+        emit(log='\nWorking out what needs to change…\n')
+        result = portage_easy.pretend(['--noreplace', *names])
+        if result['problems']:
+            emit(log=result['output'] + '\n')
+            raise RuntimeError(' '.join(result['problems']) + ' Nothing was installed.')
+        changes = result['changes']
+        if not changes:
+            break
+        explanation = portage_easy.explain(changes, result['reasons'])
+        if 'package.unmask' in changes:
+            raise RuntimeError('This needs a package that Gentoo or an overlay blocked on purpose. Install it from Software Search if you are sure.\n' + explanation)
+        session.consent('Portage needs these settings before it can continue. /etc/portage is backed up first. Approve to save them.\n\n' + explanation)
+        session.run(portage_easy.write_command(changes, prefix=ADMIN))
+    else:
+        raise RuntimeError('Portage kept asking for more settings. Nothing was installed.')
+    rows = [f"{row['action']}: {row['name']} ({'ready-made' if row['binary'] else 'built on this computer'})" for row in result['packages']]
+    session.consent('Install these packages? Download: ' + result['download'] + '. Building can take a while. Approve to continue. Portage then asks once more; answer below.\n\n' + '\n'.join(rows or names))
+    session.run([*ADMIN, '/usr/bin/emerge', '--ask', '--verbose', '--noreplace', *names])
 
 
 class Session:
@@ -226,8 +182,6 @@ class Session:
             self.cancelled |= bool(self.messages.get().get('cancel'))
         if self.cancelled:
             raise RuntimeError('Cancelled between stages. Completed transactions are preserved; retry to install the remaining packages.')
-        if Path('/var/lib/pacman/db.lck').exists():
-            raise RuntimeError('Another package operation is active. Wait for it to finish and retry; never remove db.lck.')
 
     def consent(self, message):
         self.checkpoint()
@@ -240,7 +194,7 @@ class Session:
 
     def run(self, args):
         self.checkpoint()
-        emit(log='\nStage: ' + ('Enable multilib (with configuration backup)' if args[0:3] == ['pkexec', '--disable-internal-agent', '/usr/bin/python3'] else ' '.join(args)) + '\n')
+        emit(log='\nStage: ' + ('Save Portage settings (with backup)' if '/usr/bin/python3' in args[:3] and args[0] == ADMIN[0] else ' '.join(args)) + '\n')
         # A private PTY keeps native package-manager prompts interactive without
         # opening a terminal window. Polkit's terminal password fallback is disabled.
         master, slave = pty.openpty()
@@ -295,9 +249,9 @@ class Session:
 
 def check():
     if not supported(Path('/etc/os-release').read_text()):
-        raise RuntimeError('Gaming setup supports Arch Linux and distributions declaring ID_LIKE=arch only.')
+        raise RuntimeError('Gaming setup needs Gentoo Linux.')
     if os.uname().machine != 'x86_64':
-        raise RuntimeError('Gaming setup currently supports x86_64 Arch systems with multilib only.')
+        raise RuntimeError('Gaming setup currently supports 64-bit Intel and AMD computers only.')
     native, flat = installed()
     gpu = devices()
     code, model, _ = query('lspci', '-nnk')
@@ -316,11 +270,8 @@ def check():
         state = 'installed' if all(p in native for p in packages) else 'Flatpak installed' if app in flat else 'missing: ' + ', '.join(p for p in packages if p not in native)
         emit(log=f'{title}: {state}\n')
     deps = graphics(gpu)
-    # Existing alternative Vulkan stacks require a manual review, not replacement.
-    if any('amdvlk' in p or 'amdgpu-pro' in p for p in native) and any(v == '0x1002' for v, _ in gpu):
-        raise RuntimeError('Existing AMDVLK/proprietary AMD stack detected. Review matching 32-bit Vulkan libraries manually; Gentoo Easy will not switch your graphics stack.')
-    if any(d == 'nvidia' for _, d in gpu) and 'nvidia-utils' not in native:
-        raise RuntimeError('Custom/legacy NVIDIA userspace detected. Install matching 32-bit libraries manually; no driver replacement attempted.')
+    if any(d == 'nvidia' for _, d in gpu) and 'x11-drivers/nvidia-drivers' not in native:
+        raise RuntimeError('The NVIDIA driver in use was not installed through Portage. Gentoo Easy will not replace it.')
     emit(log='Missing graphics dependencies: ' + (', '.join(p for p in deps if p not in native) or 'none') + '\n')
     return native, flat, deps
 
@@ -347,21 +298,16 @@ def main(mode, selected):
         except BlockingIOError:
             raise RuntimeError('A Gentoo Easy package operation is already active.')
         session.checkpoint()
-        if needs_multilib(selected, native, flat, deps) and 'multilib' not in repositories():
-            old = Path('/etc/pacman.conf').read_text()
-            session.consent('Enable multilib in /etc/pacman.conf? A backup will be retained. Approve to allow this specific configuration change, or Stop to leave the file unchanged.')
-            session.run(['pkexec', '--disable-internal-agent', '/usr/bin/python3', '-I', '-c', MULTILIB_HELPER, old])
-            session.consent('Multilib enabled. Refresh databases AND upgrade the whole system now? Review and answer pacman prompts in the response field. Approve to continue.')
-            session.run(['pkexec', '--disable-internal-agent', '/usr/bin/pacman', '-Syu'])
-        available = availability()
-        # A preceding full upgrade may have changed installed packages.
-        native, flat = installed()
-        validate_nvidia_pair(native, available, deps)
-        targets, fallbacks = plan(selected, native, flat, available, deps)
-        emit(log='Official targets: ' + ', '.join(targets) + '\nFlathub fallbacks: ' + ', '.join(t for t, _ in fallbacks) + '\n')
+        core.preflight()
+        targets, fallbacks, unavailable = plan(selected, native, flat, availability(), deps)
+        emit(log='Gentoo packages: ' + (', '.join(targets) or 'none') + '\nFrom Flathub: ' + (', '.join(t for t, _ in fallbacks) or 'none') + '\n')
+        if unavailable:
+            note = 'Not in your package lists: ' + ', '.join(unavailable) + '. They are in the GURU overlay. Add it with Setup Gentoo Easy, then try again.'
+            if not targets and not fallbacks:
+                raise RuntimeError(note)
+            emit(log=note + '\n')
         if targets:
-            session.consent('Install the listed official packages and perform a full system upgrade? Approve to continue. Pacman will then ask for transaction approval; enter each response below. Review any replacement or removal request carefully.')
-            session.run(['pkexec', '--disable-internal-agent', '/usr/bin/pacman', '-Syu', '--needed', '--'] + targets)
+            install_packages(session, targets)
         if fallbacks:
             # Never trust a user-defined remote just because it is named flathub.
             for title, app in fallbacks:
@@ -381,15 +327,18 @@ def main(mode, selected):
                 session.consent(f'Install {title} from official Flathub for your user account? Approve to continue, then answer Flatpak prompts below.')
                 session.run(['flatpak', 'install', '--user', 'flathub', app])
         native, flat = installed()
-        incomplete = [t for k, t, ps, app, _ in CATALOG if k in selected and not (all(p in native for p in ps) or app in flat)]
+        done = [item for item in CATALOG if item[0] in selected and item[1] not in unavailable]
+        incomplete = [t for _, t, ps, app, _ in done if not (all(p in native for p in ps) or app in flat)]
         incomplete += [p for p in deps if p not in native]
         if incomplete:
             raise RuntimeError('Still missing after installation: ' + ', '.join(incomplete))
-        emit(completed=[t for k, t, _, _, _ in CATALOG if k in selected])
-        emit(log='\nCompleted applications:\n' + '\n'.join(t for k, t, _, _, _ in CATALOG if k in selected) + '\n')
+        emit(completed=[item[1] for item in done])
+        emit(log='\nCompleted applications:\n' + '\n'.join(item[1] for item in done) + '\n')
         code, text, error = query('vulkaninfo', '--summary')
         emit(log='Final Vulkan check: ' + ('available' if code == 0 else 'not verified; restart your session and check again: ' + error) + '\n')
-        if code:
+        if unavailable:
+            emit(warning=note)
+        elif code:
             emit(warning='Applications installed, but Vulkan is not verified. Restart your session and run Gaming System Check; review graphics errors in the log.')
         emit(log='Steam Play / Proton: Open Steam → Settings → Compatibility. Enable Steam Play for other titles if offered and select Proton. Per game: Properties → Compatibility → Force a specific Steam Play compatibility tool. Steam downloads Proton when needed. No Steam configuration was overwritten.\n')
 

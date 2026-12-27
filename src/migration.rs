@@ -404,8 +404,8 @@ pub(crate) fn build(body: &gtk::Box, parent: &gtk::ApplicationWindow) {
         .label("Package list options")
         .build();
     let options = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    options.append(&note("Backups also record official package and Flatpak names. Restoring files does not install packages."));
-    let foreign = gtk::CheckButton::with_label("Also record AUR / foreign package names");
+    options.append(&note("Backups also record Gentoo package and Flatpak names. Restoring files does not install packages."));
+    let foreign = gtk::CheckButton::with_label("Also record packages from overlays");
     options.append(&foreign);
     package_options.set_child(Some(&options));
     backup.append(&package_options);

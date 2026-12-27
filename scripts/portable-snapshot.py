@@ -205,7 +205,7 @@ def create(req):
             if req.get('script'):
                 archive.writestr('my-system.sh', req['script'])
             archive.writestr('restore-snapshot.py', req['helper'])
-            archive.writestr('README.txt', 'Gentoo Easy snapshot\n\nExtract restore-snapshot.py and run:\npython3 restore-snapshot.py restore snapshot.zip NEW_FOLDER\n\nFiles are verified and unpacked into NEW_FOLDER. Review home/ then copy desired files into your home. Existing live files are never changed by unpacking.\nOn Arch Linux, review and run: bash NEW_FOLDER/my-system.sh (if included).\nThis reinstalls current repository packages and restores bundled managed configs with rollback backups. Vendor/unavailable packages need their original sources.\nCustom apps need their source/binaries: include Projects, .local/bin, .local/share/applications and relevant app data when taking snapshots.\nLinks/special files are skipped. This ZIP may contain passwords/tokens; keep it private.\n')
+            archive.writestr('README.txt', 'Gentoo Easy snapshot\n\nExtract restore-snapshot.py and run:\npython3 restore-snapshot.py restore snapshot.zip NEW_FOLDER\n\nFiles are verified and unpacked into NEW_FOLDER. Review home/ then copy desired files into your home. Existing live files are never changed by unpacking.\nOn Gentoo, review and run: bash NEW_FOLDER/my-system.sh (if included).\nThis reinstalls current repository packages and restores bundled managed configs with rollback backups. Vendor/unavailable packages need their original sources.\nCustom apps need their source/binaries: include Projects, .local/bin, .local/share/applications and relevant app data when taking snapshots.\nLinks/special files are skipped. This ZIP may contain passwords/tokens; keep it private.\n')
             archive.writestr('manifest.json', json.dumps({'format': 'gentooeasy-snapshot-v1', 'created': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'selections': [str(p.relative_to(home)) for p in paths], 'entries': entries, 'bytes': total, 'skipped': skipped, 'excluded_sensitive_paths': [str(p) for p in EXCLUDED], 'apps': bool(req.get('script'))}, indent=2))
         progress.report('finish')
         stage.chmod(0o600)
@@ -309,7 +309,7 @@ def restore(source, destination):
                 (target/name).chmod(int(entry['mode']) & 0o777)
         except BaseException as error:
             raise ValueError(f'{error}; incomplete output retained at {target}') from error
-    return f'Verified and unpacked to {target}. Review home/ and README.txt. Run my-system.sh on Arch to reinstall apps, if included.'
+    return f'Verified and unpacked to {target}. Review home/ and README.txt. Run my-system.sh on Gentoo to reinstall apps, if included.'
 
 
 if __name__ == '__main__':

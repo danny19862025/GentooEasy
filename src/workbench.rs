@@ -253,7 +253,7 @@ fn creator(body: &gtk::Box, status: &gtk::Label, report: &gtk::TextView) {
         button.connect_clicked(move |_| {
             let selected: Vec<_> = choices.iter().filter(|(_, check)| check.is_active()).map(|(name, _)| name.clone()).collect();
             let request = json!({"action":action, "packages":selected});
-            if action == "creator-install" { match crate::management::launch(request) { Ok(()) => status.set_text("Review the package plan and approve in the terminal. No AUR or upstream scripts are used."), Err(error) => status.set_text(&error) } }
+            if action == "creator-install" { match crate::management::launch(request) { Ok(()) => status.set_text("Review the package plan and approve in the terminal. Only packages from your own package lists are used."), Err(error) => status.set_text(&error) } }
             else { let report = report.clone(); crate::system_tools::task(&status, move || inspect(request), move |result| report.buffer().set_text(&result)); }
         });
     }

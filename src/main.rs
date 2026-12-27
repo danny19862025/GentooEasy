@@ -16,6 +16,7 @@ mod maintenance;
 mod management;
 mod migration;
 mod migration_discovery;
+mod portage;
 mod search_history;
 mod snapshots;
 mod store;
@@ -43,17 +44,19 @@ struct Package {
     source: String,
     remote: String,
     installed: bool,
+    /// Short note for search results, such as "Ready-made" or "Testing version".
+    state: String,
 }
 fn package_page(package: &Package) -> Option<(String, &'static str)> {
     let name = glib::uri_escape_string(&package.name, None::<&str>, false);
     match package.source.as_str() {
-        "Pacman" => Some((
-            format!("https://archlinux.org/packages/?name={name}"),
-            "Arch package ↗",
+        "Gentoo" => Some((
+            format!("https://packages.gentoo.org/packages/{}", package.name),
+            "Gentoo package page ↗",
         )),
-        "AUR" => Some((
-            format!("https://aur.archlinux.org/packages/{name}"),
-            "AUR page ↗",
+        "Overlay" => Some((
+            format!("https://gpo.zugaina.org/{}", package.name),
+            "Overlay package page ↗",
         )),
         "GitHub" if github::valid_repo(&package.name) => Some((
             format!("https://github.com/{}", package.name),
@@ -91,16 +94,16 @@ fn search(query: &str, source: &str) -> Result<Vec<Package>, String> {
         return github::search_github(query);
     }
     let terms = task_search::terms(query);
+    if matches!(source, "Gentoo" | "Overlay") {
+        return portage::search(&terms, source);
+    }
     // Look up installed packages once per search, not once per search term.
-    let installed = match source {
-        "AUR" => output("pacman", &["-Qq"]).unwrap_or_default(),
-        "Pacman" => String::new(),
-        _ => output("flatpak", &["list", "--app", "--columns=application"]).unwrap_or_default(),
-    };
+    let installed =
+        output("flatpak", &["list", "--app", "--columns=application"]).unwrap_or_default();
     let mut results = vec![];
     let mut errors = vec![];
     for term in terms {
-        match search_exact(&term, source, &installed) {
+        match search_flatpak(&term, &installed) {
             Ok(packages) => {
                 for p in packages {
                     if !results.iter().any(|r: &Package| {
@@ -119,114 +122,37 @@ fn search(query: &str, source: &str) -> Result<Vec<Package>, String> {
         Ok(results)
     }
 }
-fn search_exact(query: &str, source: &str, installed: &str) -> Result<Vec<Package>, String> {
-    match source {
-        "Pacman" => {
-            // Search literal terms, rather than exposing pacman's regex syntax.
-            let query = query
-                .chars()
-                .map(|c| {
-                    if ".^$*+?()[]{}|\\".contains(c) {
-                        format!("\\{c}")
-                    } else {
-                        c.to_string()
-                    }
-                })
-                .collect::<String>();
-            let result = output("pacman", &["-Ss", "--color", "never", "--", &query]);
-            let data = match result {
-                Err(e) if e.is_empty() => String::new(),
-                other => other?,
-            };
-            Ok(parse_pacman(&data))
-        }
-        "AUR" => {
-            let data = output(
-                "curl",
-                &[
-                    "--fail",
-                    "--silent",
-                    "--show-error",
-                    "--max-time",
-                    "25",
-                    "--get",
-                    "--data-urlencode",
-                    &format!("arg={query}"),
-                    "--data",
-                    "v=5&type=search&by=name-desc",
-                    "https://aur.archlinux.org/rpc/",
-                ],
-            )?;
-            let json: serde_json::Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-            if let Some(error) = json["error"].as_str() {
-                return Err(error.into());
-            }
-            Ok(json["results"]
-                .as_array()
-                .ok_or("Unexpected AUR response")?
-                .iter()
-                .map(|p| Package {
-                    name: p["Name"].as_str().unwrap_or_default().into(),
-                    version: p["Version"].as_str().unwrap_or_default().into(),
-                    description: p["Description"].as_str().unwrap_or("No description").into(),
-                    source: "AUR".into(),
-                    remote: String::new(),
-                    installed: installed.lines().any(|n| Some(n) == p["Name"].as_str()),
-                })
-                .collect())
-        }
-        _ => {
-            let data = output(
-                "flatpak",
-                &[
-                    "search",
-                    "--columns=application,name,description,version,remotes",
-                    "--",
-                    query,
-                ],
-            )?;
-            Ok(data
-                .lines()
-                .filter_map(|line| {
-                    let c: Vec<_> = line.split('\t').collect();
-                    if c.len() < 5 || !valid_id(c[0]) {
-                        return None;
-                    }
-                    Some(Package {
-                        name: c[0].into(),
-                        version: c[3].into(),
-                        description: format!("{} — {}", c[1], c[2]),
-                        source: "Flatpak".into(),
-                        remote: c[4].split(',').next().unwrap_or("flathub").trim().into(),
-                        installed: installed.lines().any(|n| n == c[0]),
-                    })
-                })
-                .collect())
-        }
+fn search_flatpak(query: &str, installed: &str) -> Result<Vec<Package>, String> {
+    if !available("flatpak") {
+        return Ok(vec![]);
     }
-}
-fn parse_pacman(data: &str) -> Vec<Package> {
-    let mut packages: Vec<Package> = vec![];
-    for line in data.lines() {
-        if line.starts_with(char::is_whitespace) {
-            if let Some(p) = packages.last_mut() {
-                p.description.push_str(line.trim());
+    let data = output(
+        "flatpak",
+        &[
+            "search",
+            "--columns=application,name,description,version,remotes",
+            "--",
+            query,
+        ],
+    )?;
+    Ok(data
+        .lines()
+        .filter_map(|line| {
+            let c: Vec<_> = line.split('\t').collect();
+            if c.len() < 5 || !valid_id(c[0]) {
+                return None;
             }
-        } else {
-            let mut words = line.split_whitespace();
-            if let Some((repo, name)) = words.next().and_then(|s| s.split_once('/')) {
-                packages.push(Package {
-                    name: name.into(),
-                    version: words.next().unwrap_or_default().into(),
-                    description: String::new(),
-                    source: "Pacman".into(),
-                    remote: repo.into(),
-                    installed: line.contains("[installed"),
-                });
-            }
-        }
-    }
-    packages
+            Some(Package {
+                name: c[0].into(),
+                version: c[3].into(),
+                description: format!("{} — {}", c[1], c[2]),
+                source: "Flatpak".into(),
+                remote: c[4].split(',').next().unwrap_or("flathub").trim().into(),
+                installed: installed.lines().any(|n| n == c[0]),
+                state: "Ready-made".into(),
+            })
+        })
+        .collect())
 }
 fn show_error(message: &str) {
     let dialog = gtk::AlertDialog::builder()
@@ -407,27 +333,8 @@ fn terminal_candidates(preferred: Option<&str>, has: impl Fn(&str) -> bool) -> V
     terminals.retain(|t| seen.insert(t.clone()));
     terminals
 }
-#[cfg(test)]
-const SYSTEM_UPDATE_SCRIPT: &str = include_str!("../scripts/system-update.sh");
 fn system_update(snapshot: &str) -> Result<(), String> {
     management::update(snapshot)
-}
-fn confirm_upgrade(required: bool, proceed: impl FnOnce() + 'static) {
-    if !required {
-        proceed();
-        return;
-    }
-    let parent = gtk::gio::Application::default()
-        .and_downcast::<gtk::Application>()
-        .and_then(|app| app.active_window());
-    gtk::AlertDialog::builder()
-        .message("This will upgrade your whole system")
-        .detail("Installing this selection refreshes Arch repositories and runs a full system upgrade before installing packages. Review all changes and password prompts in the terminal.")
-        .buttons(["Cancel", "Upgrade and install"])
-        .cancel_button(0).default_button(0).build()
-        .choose(parent.as_ref(), gtk::gio::Cancellable::NONE, move |response| {
-            if response == Ok(1) { proceed(); }
-        });
 }
 fn install(p: &Package) -> Result<(), String> {
     if p.source == "GitHub" {
@@ -436,40 +343,30 @@ fn install(p: &Package) -> Result<(), String> {
     if !valid_id(&p.name) || (!p.remote.is_empty() && !valid_id(&p.remote)) {
         return Err("Invalid package identifier".into());
     }
-    if p.source == "Pacman" {
-        return management::launch(
-            serde_json::json!({"action":"software-install", "package":p.name}),
-        );
-    }
-    if p.source == "Flatpak" {
-        return management::launch(
+    match p.source.as_str() {
+        "Gentoo" | "Overlay" => {
+            portage::install_window(vec![p.clone()]);
+            Ok(())
+        }
+        "Flatpak" => management::launch(
             serde_json::json!({"action":"software-flatpak-install", "package":p.name, "remote":p.remote}),
-        );
+        ),
+        _ => Err(format!("Unsupported package source: {}", p.source)),
     }
-    if p.source != "AUR" {
-        return Err(format!("Unsupported package source: {}", p.source));
-    }
-    let helper = ["paru", "yay"].into_iter().find(|p| available(p)).ok_or("AUR needs paru or yay. Install a helper using the ArchWiki instructions, then reopen Gentoo Easy.")?;
-    // -Syu: building against stale repository databases is a partial upgrade.
-    terminal(
-        [helper, "-Syu", "--needed", "--", &p.name]
-            .into_iter()
-            .map(String::from)
-            .collect(),
-    )
 }
 fn confirm_install(package: Package, proceed: impl FnOnce() + 'static) {
     if package.source != "GitHub" {
-        confirm_upgrade(matches!(package.source.as_str(), "Pacman" | "AUR"), proceed);
+        // Portage packages get a full preview window; Flatpak asks in the terminal.
+        proceed();
         return;
     }
     let parent = gtk::gio::Application::default()
         .and_downcast::<gtk::Application>()
         .and_then(|app| app.active_window());
     gtk::AlertDialog::builder()
-        .message("Review this GitHub package before building")
-        .detail(format!("Repository: {}\n\nGitHub build scripts can run arbitrary code with access to your files. A GitHub listing does not mean the package has been reviewed or is safe.\n\nOnly continue if you trust the source. Review PKGBUILD and any install scripts in the terminal before approving the build. Installation may request your administrator password.", package.name))
-        .buttons(["Cancel", "Review and continue"])
+        .message("Look inside this overlay before adding it?")
+        .detail(format!("Repository: {}\n\nAn overlay is a collection of extra packages. Their build scripts can run any code on your computer, and Gentoo has not reviewed them.\n\nThe terminal downloads the overlay, lists its packages and asks again before adding it.", package.name))
+        .buttons(["Cancel", "Look inside"])
         .cancel_button(0).default_button(0).build()
         .choose(parent.as_ref(), gtk::gio::Cancellable::NONE, move |response| {
             if response == Ok(1) { proceed(); }
@@ -491,6 +388,13 @@ fn main() -> glib::ExitCode {
         } else {
             glib::ExitCode::FAILURE
         };
+    }
+    // Used by the app's own terminal scripts: `gentooeasy --install category/package…`
+    if args.get(1).is_some_and(|a| a == "--install") {
+        let packages: Vec<_> = args[2..].iter().map(|a| a.to_string_lossy()).collect();
+        return management::run_here(
+            serde_json::json!({"action":"portage-install", "packages":packages, "inline":true}),
+        );
     }
     if let Err(error) = appearance::load_brand_font() {
         eprintln!("Gentoo Easy wordmark font: {error}");
@@ -709,21 +613,16 @@ fn build_ui(app: &gtk::Application) {
     update.add_css_class("suggested-action");
     update.set_valign(gtk::Align::Center);
     update.set_tooltip_text(Some(
-        "Update Pacman, AUR, and user/system Flatpaks. Review and confirm prompts in the terminal.",
+        "Refresh the package lists, preview the changes and update Gentoo. You confirm in the terminal.",
     ));
 
-    let setup_arch = gtk::Button::with_label("Setup Gentoo Easy");
-    setup_arch.set_widget_name("setup-gentooeasy");
-    setup_arch.set_tooltip_text(Some(
-        "Upgrade Arch, install paru if missing, install Flatpak and add Flathub for your account.",
+    let setup = gtk::Button::with_label("Setup Gentoo Easy");
+    setup.set_widget_name("setup-gentooeasy");
+    setup.set_tooltip_text(Some(
+        "Install the tools this app uses, and offer the GURU overlay and Flathub. Every step asks first.",
     ));
-    setup_arch.connect_clicked(move |_| {
-        if let Err(e) = terminal(vec![
-            "/usr/bin/bash".into(),
-            "-c".into(),
-            include_str!("../scripts/first-run.sh").into(),
-            "gentooeasy-first-run".into(),
-        ]) {
+    setup.connect_clicked(move |_| {
+        if let Err(e) = management::launch(serde_json::json!({"action":"portage-setup"})) {
             show_error(&e);
         }
     });
@@ -801,13 +700,13 @@ fn build_ui(app: &gtk::Application) {
         &win,
         "Gentoo Easy",
         "system-software-install",
-        "A beginner-friendly software browser and setup assistant for Arch Linux.\n\nSearch Pacman, AUR, Flatpak and GitHub. Install gaming essentials and developer tools with guided setup.\n\nReview package sources, community build scripts and system changes before approving installation. Authentication and confirmations appear in Gentoo Easy or the terminal, depending on the workflow.\n\nBuilt with Rust, GTK4 and libadwaita.",
+        "A beginner-friendly way to find, install and look after software on Gentoo Linux.\n\nSearch Gentoo packages, overlays, Flatpak and GitHub. See what will change before anything is installed.\n\nThis is an unofficial app. It is not made or endorsed by the Gentoo Foundation.\n\nBuilt with Rust, GTK4 and libadwaita.",
     );
     about.connect_clicked(move |_| dialog.present());
     top.append(&about);
     root.append(&top);
     let maintenance = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    maintenance.append(&setup_arch);
+    maintenance.append(&setup);
     maintenance.append(&update);
     snapshots::button(&maintenance, &win);
     let ask_ai_tab = gtk::ToggleButton::new();
@@ -830,7 +729,7 @@ fn build_ui(app: &gtk::Application) {
         }
     });
     root.append(&label(
-        "Set up, understand and maintain your Arch Linux desktop.",
+        "Set up, understand and maintain your Gentoo desktop.",
         "subtitle",
     ));
     let software = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -943,7 +842,7 @@ fn build_ui(app: &gtk::Application) {
     ux::register_toasts(&toasts);
     appearance::splash(app, &title, move || {
         win.present();
-        ux::onboarding(&win, &stack, &setup_arch, &update);
+        ux::onboarding(&win, &stack, &setup, &update);
     });
 }
 #[cfg(test)]
@@ -951,7 +850,8 @@ mod tests {
     use super::*;
     #[test]
     fn corrupt_theme_preferences_use_system() {
-        let root = std::env::temp_dir().join(format!("gentooeasy-theme-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("gentooeasy-theme-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let theme = root.join("theme");
         let palette = root.join("custom-theme.json");
@@ -1003,28 +903,15 @@ mod tests {
         assert!(launch_terminal(&[], &["/usr/bin/false", "/usr/bin/true"]).is_ok());
     }
     #[test]
-    fn parses_repository_results() {
-        let p = parse_pacman(
-            "extra/firefox 145.0-1 [installed]\n    Fast web browser\nextra/vlc 3.0-1\n    Media player\n",
-        );
-        assert_eq!(p.len(), 2);
-        assert!(p[0].installed);
-        assert_eq!(p[0].name, "firefox");
-        assert_eq!(p[1].description, "Media player");
-    }
-    #[test]
     fn rejects_options_and_shell_payloads() {
         for id in ["--help", "x;reboot", "$(id)", "", "hello world"] {
             assert!(!valid_id(id));
         }
-        for id in ["firefox", "org.mozilla.firefox", "lib32-mesa", "c++"] {
+        for id in ["www-client/firefox", "org.mozilla.firefox", "x11-libs/gtk+"] {
             assert!(valid_id(id));
         }
     }
 }
-
-#[cfg(test)]
-mod update_tests;
 
 #[cfg(test)]
 mod ux_tests;

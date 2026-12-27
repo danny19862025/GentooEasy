@@ -2,68 +2,41 @@
 use super::*;
 use std::{cell::RefCell, rc::Rc};
 
-fn cache_summary(out: std::process::Output) -> Result<String, String> {
+fn download_summary(out: std::process::Output) -> Result<String, String> {
     let size = String::from_utf8_lossy(&out.stdout)
         .split_whitespace()
         .next()
         .map(str::to_owned)
-        .ok_or("Cache size unavailable. Some cache folders may require administrator access.")?;
+        .ok_or("The size of the source downloads is not available.")?;
     Ok(format!(
-        "Pacman cache: {}{size}{} · cleaning keeps the newest 3 versions per package.",
+        "Source downloads: {}{size} · cleaning keeps files for the versions in your package lists.",
         if out.status.success() {
             ""
         } else {
             "at least "
-        },
-        if out.status.success() {
-            ""
-        } else {
-            " (some folders require administrator access)"
         }
     ))
 }
 
-fn parse_orphans(out: std::process::Output) -> Result<Vec<(String, String)>, String> {
-    if out.status.code() == Some(1) && out.stdout.is_empty() && out.stderr.is_empty() {
-        return Ok(vec![]);
-    }
-    if !out.status.success() {
-        return Err(format!(
-            "Orphan scan failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|line| {
-            let (name, version) = line.split_once(' ').ok_or("Unexpected pacman output")?;
-            if !valid_id(name) || name.contains('/') {
-                return Err("Invalid orphan package name".into());
-            }
-            Ok((name.to_owned(), version.trim().to_owned()))
-        })
-        .collect()
-}
-
-fn orphan_window(parent: &gtk::ApplicationWindow) {
+fn unused_window(parent: &gtk::ApplicationWindow) {
     let window = gtk::Window::builder()
-        .title("Orphan packages")
+        .title("Unused packages")
         .transient_for(parent)
         .default_width(600)
         .default_height(500)
         .build();
-    window.set_widget_name("orphan-cleaner-window");
+    window.set_widget_name("unused-packages-window");
     crate::about::follow_theme(parent, &window);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     system_tools::margins(&body);
     let note = label(
-        "Packages installed as dependencies that are no longer required or optionally required by other packages. Select only those you want to remove; Pacman reviews the final transaction in your terminal.",
+        "These packages came along with other software and nothing needs them any more. Update your system before cleaning. If you want to keep one, leave it unticked.",
         "subtitle",
     );
     note.set_wrap(true);
     body.append(&note);
-    let scan = gtk::Button::with_label("Find orphans");
-    scan.set_widget_name("scan-orphans");
+    let scan = gtk::Button::with_label("Look again");
+    scan.set_widget_name("scan-unused");
     body.append(&scan);
     let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
     body.append(
@@ -72,13 +45,13 @@ fn orphan_window(parent: &gtk::ApplicationWindow) {
             .vexpand(true)
             .build(),
     );
-    let status = label("Ready to inspect pacman -Qdt.", "subtitle");
+    let status = label("Ready.", "subtitle");
     status.set_wrap(true);
     status.set_lines(3);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     body.append(&status);
     let remove = gtk::Button::with_label("Remove selected…");
-    remove.set_widget_name("remove-selected-orphans");
+    remove.set_widget_name("remove-selected-unused");
     remove.set_sensitive(false);
     body.append(&remove);
     let selections: Rc<RefCell<Vec<(String, gtk::CheckButton)>>> = Rc::new(RefCell::new(vec![]));
@@ -92,7 +65,7 @@ fn orphan_window(parent: &gtk::ApplicationWindow) {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
-        status_scan.set_text("Scanning pacman -Qdt…");
+        status_scan.set_text("Asking Portage what is unused. This can take a minute…");
         let weak = button.downgrade();
         let list = list.clone();
         let status_done = status_scan.clone();
@@ -101,21 +74,22 @@ fn orphan_window(parent: &gtk::ApplicationWindow) {
         system_tools::task_with_finish(
             &status_scan,
             || {
-                parse_orphans(
-                    Command::new("pacman")
-                        .arg("-Qdt")
-                        .env("LC_ALL", "C")
-                        .output()
-                        .map_err(|e| e.to_string())?,
-                )
+                let answer =
+                    crate::management::portage(serde_json::json!({"action":"portage-unused"}))?;
+                Ok(answer
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>())
             },
             move |packages| {
                 status_done.set_text(&format!(
-                    "{} orphan packages found. Nothing has been removed.",
+                    "{} unused packages found. Nothing has been removed.",
                     packages.len()
                 ));
-                for (name, version) in packages {
-                    let select = gtk::CheckButton::with_label(&format!("{name}  {version}"));
+                for name in packages {
+                    let select = gtk::CheckButton::with_label(name.trim_start_matches('='));
                     let selections_changed = selections.clone();
                     let remove = remove.clone();
                     select.connect_toggled(move |_| {
@@ -142,16 +116,14 @@ fn orphan_window(parent: &gtk::ApplicationWindow) {
         let Some(parent) = weak.upgrade() else { return; };
         let packages: Vec<_> = selections.borrow().iter().filter(|(_, check)| check.is_active()).map(|(name, _)| name.clone()).collect();
         if packages.is_empty() { return; }
-        let alert = gtk::AlertDialog::builder().message("Remove selected orphan packages?")
-            .detail(format!("{}\n\nOrphan status is checked again before removal. Pacman shows the full transaction, including unused dependencies, and asks for confirmation in your terminal.", packages.join("\n")))
+        let alert = gtk::AlertDialog::builder().message("Remove the selected packages?")
+            .detail(format!("{}\n\nPortage checks again that nothing needs them, then asks for confirmation in your terminal.", packages.join("\n")))
             .buttons(["Cancel", "Review in terminal"]).cancel_button(0).default_button(0).build();
         let status = status.clone();
         alert.choose(Some(&parent), gtk::gio::Cancellable::NONE, move |choice| {
             if choice != Ok(1) { return; }
-            let mut args: Vec<String> = vec!["/usr/bin/bash".into(), "-c".into(), include_str!("../scripts/remove-orphans.sh").into(), "gentooeasy-remove-orphans".into()];
-            args.extend(packages);
-            match terminal(args) {
-                Ok(()) => status.set_text("Review the terminal transaction. Find orphans again after it finishes."),
+            match crate::management::launch(serde_json::json!({"action":"portage-clean", "packages":packages})) {
+                Ok(()) => status.set_text("Review the removal in the terminal, then look again."),
                 Err(e) => status.set_text(&e),
             }
         });
@@ -163,27 +135,27 @@ fn orphan_window(parent: &gtk::ApplicationWindow) {
 
 pub fn add_controls(page: &gtk::Box, parent: &gtk::ApplicationWindow) {
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let orphans = gtk::Button::with_label("Find orphans");
-    orphans.set_widget_name("find-orphans");
-    actions.append(&orphans);
+    let unused = gtk::Button::with_label("Find unused packages");
+    unused.set_widget_name("find-unused-packages");
+    actions.append(&unused);
     let weak = parent.downgrade();
-    orphans.connect_clicked(move |_| {
+    unused.connect_clicked(move |_| {
         if let Some(parent) = weak.upgrade() {
-            orphan_window(&parent);
+            unused_window(&parent);
         }
     });
-    let clean = gtk::Button::with_label("Clean Pacman cache…");
-    clean.set_widget_name("clean-pacman-cache");
+    let clean = gtk::Button::with_label("Clean old downloads…");
+    clean.set_widget_name("clean-downloads");
     actions.append(&clean);
     let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh.set_tooltip_text(Some("Refresh Pacman cache size"));
+    refresh.set_tooltip_text(Some("Refresh the download size"));
     actions.append(&refresh);
     page.append(&actions);
-    let status = label("Pacman cache: checking…", "subtitle");
+    let status = label("Source downloads: checking…", "subtitle");
     status.set_wrap(true);
     status.set_lines(3);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    status.set_widget_name("pacman-cache-size");
+    status.set_widget_name("download-size");
     page.append(&status);
     let status_scan = status.clone();
     refresh.connect_clicked(move |button| {
@@ -193,12 +165,14 @@ pub fn add_controls(page: &gtk::Box, parent: &gtk::ApplicationWindow) {
         system_tools::task_with_finish(
             &status_scan,
             || {
-                cache_summary(
+                download_summary(
                     Command::new("du")
-                        .args(["-sh", "/var/cache/pacman/pkg"])
+                        .args(["-sh", "/var/cache/distfiles"])
                         .env("LC_ALL", "C")
                         .output()
-                        .map_err(|_| "Could not check the Pacman cache size.".to_owned())?,
+                        .map_err(|_| {
+                            "Could not check the size of the source downloads.".to_owned()
+                        })?,
                 )
             },
             move |size| {
@@ -214,17 +188,17 @@ pub fn add_controls(page: &gtk::Box, parent: &gtk::ApplicationWindow) {
     let weak = parent.downgrade();
     clean.connect_clicked(move |_| {
         let Some(parent) = weak.upgrade() else { return; };
-        if !available("paccache") {
-            status.set_text("Install pacman-contrib to enable cache cleaning (sudo pacman -S --needed pacman-contrib)."); return;
+        if !available("eclean") {
+            status.set_text("Cleaning needs app-portage/gentoolkit. Click Setup Gentoo Easy to install it."); return;
         }
-        let alert = gtk::AlertDialog::builder().message("Clean older cached packages?")
-            .detail("Keeps the newest three cached versions of every package. Installed packages stay installed. The terminal shows the cache size and asks before running sudo paccache --remove --keep 3.")
+        let alert = gtk::AlertDialog::builder().message("Clean old source downloads?")
+            .detail("Removes source files that no package in your lists uses any more. Installed software stays installed. The terminal lists the files and asks before deleting them.")
             .buttons(["Cancel", "Review in terminal"]).cancel_button(0).default_button(0).build();
         let status = status.clone();
         alert.choose(Some(&parent), gtk::gio::Cancellable::NONE, move |choice| {
             if choice != Ok(1) { return; }
-            match terminal(vec!["/usr/bin/bash".into(), "-c".into(), include_str!("../scripts/clean-cache.sh").into(), "gentooeasy-clean-cache".into()]) {
-                Ok(()) => status.set_text("Cache cleanup opened in the terminal. Refresh the size after it finishes."),
+            match crate::management::launch(serde_json::json!({"action":"portage-clean-downloads"})) {
+                Ok(()) => status.set_text("Cleanup opened in the terminal. Refresh the size after it finishes."),
                 Err(e) => status.set_text(&e),
             }
         });
@@ -237,13 +211,13 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
     #[test]
-    fn cache_permission_errors_have_a_compact_lower_bound_summary() {
+    fn download_permission_errors_have_a_compact_lower_bound_summary() {
         let out = std::process::Output {
             status: std::process::ExitStatus::from_raw(256),
-            stdout: b"2.5G\t/var/cache/pacman/pkg\n".to_vec(),
+            stdout: b"2.5G\t/var/cache/distfiles\n".to_vec(),
             stderr: "du: Permission denied\n".repeat(100).into_bytes(),
         };
-        let summary = cache_summary(out).unwrap();
+        let summary = download_summary(out).unwrap();
         assert!(summary.contains("at least 2.5G"));
         assert!(summary.len() < 200);
     }

@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,7 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 core = load('management', ROOT / 'scripts/system-management.py')
+portage_easy = load('portage_easy', ROOT / 'scripts/portage_easy.py')
 w = load('workbench', ROOT / 'scripts/workbench.py')
 
 
@@ -96,7 +98,7 @@ class WorkbenchTests(unittest.TestCase):
                 w.creator_selection({'packages': selected})
 
     def test_creator_metadata_failure_stops_before_install(self):
-        with patch.object(w, 'run', side_effect=w.Error('network/metadata unavailable')):
+        with patch.object(portage_easy, 'pretend', side_effect=w.Error('network/metadata unavailable')):
             with self.assertRaises(w.Error):
                 w.creator_plan({'packages': ['gimp']})
 
@@ -182,34 +184,28 @@ class WorkbenchTests(unittest.TestCase):
                     with w.package_lock(): pass
             with w.package_lock(): pass
 
-    def test_official_upgrade_locks_once_and_blocks_concurrent_operation(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(core.os, 'geteuid', return_value=1000), patch.object(core, 'preflight'), patch.object(core, 'update_plan', return_value={}), patch.object(core, 'run', return_value='') as runner, patch('builtins.input', side_effect=AssertionError('Official updates must not request typed approval')):
-            result = w.dispatch({'action': 'official', 'snapshot': 'none'}, True)
-            self.assertIn('completed', result)
-            runner.assert_called_once_with(['sudo', 'pacman', '-Syu'], interactive=True)
-            runner.reset_mock()
-            with w.package_lock():
-                with self.assertRaisesRegex(w.Error, 'Another Gentoo Easy package operation'):
-                    w.dispatch({'action': 'official', 'snapshot': 'none'}, True)
-            runner.assert_not_called()
-            w.dispatch({'action': 'official', 'snapshot': 'none'}, True)
-            runner.assert_called_once()
+    def test_package_changes_need_a_terminal_and_block_each_other(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000):
+            for action in portage_easy.CHANGES:
+                worker = unittest.mock.Mock(return_value='Finished.')
+                with self.subTest(action=action), patch.dict(portage_easy.CHANGES, {action: worker}):
+                    with self.assertRaisesRegex(w.Error, 'terminal'):
+                        w.dispatch({'action': action})
+                    with w.package_lock(), self.assertRaisesRegex(w.Error, 'Another Gentoo Easy package operation'):
+                        w.dispatch({'action': action}, True)
+                    worker.assert_not_called()
+                    self.assertEqual(w.dispatch({'action': action}, True), 'Finished.')
+                    worker.assert_called_once()
 
-    def test_creator_atomic_transaction_and_cancel_before_start(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(core, 'preflight') as preflight, patch.object(w, 'creator_plan', return_value=[{'package': 'gimp'}]), patch.object(w, 'run', return_value='') as runner:
-            with patch('builtins.input', return_value='INSTALL'):
-                w.dispatch({'action': 'creator-install', 'packages': ['gimp']}, True)
-            self.assertEqual(preflight.call_count, 2)
-            runner.assert_called_once_with(['sudo', 'pacman', '-Syu', '--needed', '--', 'gimp'], interactive=True)
-            runner.reset_mock()
-            with patch('builtins.input', return_value='n'), self.assertRaises(w.Error):
-                w.dispatch({'action': 'creator-install', 'packages': ['gimp']}, True)
-            runner.assert_not_called()
+    def test_creator_uses_the_shared_install(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(portage_easy, 'install', return_value='Finished.') as install:
+            w.dispatch({'action': 'creator-install', 'packages': ['gimp']}, True)
+            install.assert_called_once_with({'packages': ['media-gfx/gimp']})
 
     def test_low_disk_space_stops_creator_before_metadata_or_transaction(self):
-        with patch.object(core, 'preflight', side_effect=w.Error('Low disk space')), patch.object(w, 'run') as runner:
+        with patch.object(core, 'preflight', side_effect=w.Error('Low disk space')), patch.object(core, 'run') as runner, patch.object(portage_easy, 'pretend') as pretend:
             with self.assertRaises(w.Error): w.creator_install({'packages': ['gimp']})
-            runner.assert_not_called()
+            runner.assert_not_called(); pretend.assert_not_called()
 
     def test_diagnostic_cancellation_flag_stops_tools(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -230,13 +226,13 @@ class WorkbenchTests(unittest.TestCase):
             self.assertFalse(any('id_ed25519' in str(call) for call in command.call_args_list))
 
     def test_migration_export_roundtrip_and_secret_refusal(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(w, 'compatibility', return_value={}), patch.object(w, 'optional', return_value='Unavailable: missing package tool'):
+        with tempfile.TemporaryDirectory() as folder, patch.object(w, 'compatibility', return_value={}), patch.object(portage_easy, 'installed_packages', return_value=[{'name': 'media-gfx/gimp', 'version': '3.0', 'repo': 'gentoo', 'slot': '0'}]), patch.object(w, 'optional', return_value='Unavailable: missing package tool'):
             home = Path(folder) / 'home'; home.mkdir()
             config = home / '.bashrc'; config.write_text('# harmless configuration')
             target = Path(folder) / 'migration.json'
             with patch.object(Path, 'home', return_value=home):
                 w.manifest_export({'paths': ['.bashrc'], 'destination': str(target)})
-                self.assertEqual(w.load_manifest(target)['packages']['official'], [])
+                self.assertEqual(w.load_manifest(target)['packages']['official'], ['media-gfx/gimp-3.0'])
                 self.assertEqual(target.stat().st_mode & 0o777, 0o600)
                 config.write_text('TOKEN=secret')
                 with self.assertRaises(w.Error): w.manifest_export({'paths': ['.bashrc'], 'destination': str(Path(folder) / 'secret.json')})
@@ -248,19 +244,14 @@ class WorkbenchTests(unittest.TestCase):
                 with self.assertRaises(w.Error): w.smart(value)
             runner.assert_not_called()
 
-    def test_software_broker_preserves_explicit_removal_mode_and_full_upgrade(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(core, 'preflight'), patch.object(w, 'run', return_value='') as runner:
-            with patch('builtins.input', return_value='INSTALL'):
-                w.dispatch({'action': 'software-install', 'package': 'gimp'}, True)
-            runner.assert_any_call(['sudo', 'pacman', '-Syu', '--needed', '--', 'gimp'], interactive=True)
+    def test_removal_and_optional_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(core, 'preflight'), patch.object(core, 'run', return_value='') as runner, patch.object(portage_easy, 'say'), patch.object(portage_easy, 'unused', return_value=['=a/b-1']) as unused:
+            w.dispatch({'action': 'portage-remove', 'package': 'media-gfx/gimp', 'clean': False}, True)
+            runner.assert_called_once_with(['sudo', 'emerge', '--ask', '--verbose', '--depclean', 'media-gfx/gimp'], interactive=True)
+            unused.assert_not_called()
             runner.reset_mock()
-            with patch('builtins.input', return_value='REMOVE'):
-                w.dispatch({'action': 'software-remove', 'package': 'gimp', 'clean': False}, True)
-            runner.assert_any_call(['sudo', 'pacman', '-R', '--', 'gimp'], interactive=True)
-            runner.reset_mock()
-            with patch('builtins.input', return_value='REMOVE'):
-                w.dispatch({'action': 'software-remove', 'package': 'gimp', 'clean': True}, True)
-            runner.assert_any_call(['sudo', 'pacman', '-Rns', '--', 'gimp'], interactive=True)
+            w.dispatch({'action': 'portage-remove', 'package': 'media-gfx/gimp', 'clean': True}, True)
+            self.assertEqual(runner.call_args_list[-1].args[0][-1], '=a/b-1')
 
     def test_flatpak_scope_and_remote_validation(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(w, 'run', return_value='') as runner:

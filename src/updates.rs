@@ -74,6 +74,14 @@ pub fn add_controls(body: &gtk::Box) {
                     ])
                     .output()
                     .map_err(|e| format!("Update check failed: {e}"))?;
+                if out.status.code() == Some(22)
+                    && String::from_utf8_lossy(&out.stderr).contains("404")
+                {
+                    return Ok(format!(
+                        "No release has been published yet. Installed: {}.",
+                        env!("CARGO_PKG_VERSION")
+                    ));
+                }
                 if !out.status.success() {
                     return Err(format!(
                         "Update check unavailable. Try again or open Releases. {}",

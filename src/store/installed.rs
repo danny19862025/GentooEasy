@@ -8,32 +8,41 @@ struct Installed {
     version: String,
     source: usize,
     scope: Option<&'static str>,
+    /// Repository a Portage package came from.
+    repo: String,
 }
 impl Installed {
     fn removal_request(&self, clean: bool) -> serde_json::Value {
         if let Some(scope) = self.scope {
             serde_json::json!({"action":"software-flatpak-remove", "package":self.id, "scope":scope})
         } else {
-            serde_json::json!({"action":"software-remove", "package":self.id, "clean":clean})
+            serde_json::json!({"action":"portage-remove", "package":self.id, "clean":clean})
         }
     }
 }
 
-const SOURCES: [&str; 3] = ["Pacman", "AUR", "Flatpak"];
-const COLORS: [(f64, f64, f64); 3] = [(0.24, 0.68, 0.96), (0.89, 0.62, 0.98), (0.33, 0.80, 0.71)];
-fn parse_packages(text: &str, source: usize) -> Vec<Installed> {
-    text.lines()
-        .filter_map(|line| {
-            let (id, version) = line.split_once(' ')?;
-            valid_id(id).then(|| Installed {
-                id: id.into(),
-                title: id.into(),
-                version: version.into(),
-                source,
-                scope: None,
-            })
-        })
-        .collect()
+const SOURCES: [&str; 3] = ["Gentoo", "Overlay", "Flatpak"];
+const COLORS: [(f64, f64, f64); 3] = [(0.55, 0.49, 0.90), (0.98, 0.66, 0.40), (0.33, 0.80, 0.71)];
+/// Split Portage's answer into Gentoo's own packages and overlay packages.
+fn split_packages(answer: &serde_json::Value) -> [Vec<Installed>; 2] {
+    let mut sources = [vec![], vec![]];
+    for row in answer.as_array().into_iter().flatten() {
+        let field = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+        let (id, repo) = (field("name"), field("repo"));
+        if !valid_id(&id) {
+            continue;
+        }
+        let source = usize::from(repo != "gentoo");
+        sources[source].push(Installed {
+            title: id.clone(),
+            id,
+            version: field("version"),
+            source,
+            scope: None,
+            repo,
+        });
+    }
+    sources
 }
 fn parse_flatpaks(text: &str, scope: &'static str) -> Vec<Installed> {
     text.lines()
@@ -46,24 +55,20 @@ fn parse_flatpaks(text: &str, scope: &'static str) -> Vec<Installed> {
                 version: fields.next().unwrap_or("").into(),
                 source: 2,
                 scope: Some(scope),
+                repo: String::new(),
             })
         })
         .collect()
 }
-fn query_packages(flag: &str, source: usize) -> Result<Vec<Installed>, String> {
-    // Pacman exits 1 with empty stderr when no packages match a query.
-    match output("pacman", &[flag]) {
-        Ok(text) => Ok(parse_packages(&text, source)),
-        Err(error) if error.is_empty() => Ok(vec![]),
-        Err(error) => Err(error),
-    }
-}
-struct InstalledSnapshot {
-    sources: [Result<Vec<Installed>, String>; 3],
-    combined_pacman: Option<String>,
-}
-fn query_installed() -> InstalledSnapshot {
-    let (native, foreign, combined_pacman) = query_pacman(query_packages);
+fn query_installed() -> [PackageResult; 3] {
+    let (native, overlay) =
+        match crate::management::portage(serde_json::json!({"action":"portage-installed"})) {
+            Ok(answer) => {
+                let [native, overlay] = split_packages(&answer);
+                (Ok(native), Ok(overlay))
+            }
+            Err(error) => (Err(error.clone()), Err(error)),
+        };
     let flatpaks = if available("flatpak") {
         (|| {
             let mut apps = Vec::new();
@@ -79,36 +84,9 @@ fn query_installed() -> InstalledSnapshot {
     } else {
         Ok(vec![])
     };
-    InstalledSnapshot {
-        sources: [native, foreign, flatpaks],
-        combined_pacman,
-    }
+    [native, overlay, flatpaks]
 }
 type PackageResult = Result<Vec<Installed>, String>;
-fn query_pacman(
-    query: impl Fn(&str, usize) -> PackageResult,
-) -> (PackageResult, PackageResult, Option<String>) {
-    let native = query("-Qen", 0);
-    let foreign = query("-Qem", 1);
-    if let Some(error) = native.as_ref().err().or(foreign.as_ref().err()) {
-        // Native/foreign classification requires valid sync databases. The local
-        // installed database remains useful even when a configured repo is broken.
-        if let Ok(packages) = query("-Qe", 0) {
-            let reason = error
-                .lines()
-                .next()
-                .unwrap_or("Repository metadata unavailable");
-            return (
-                Ok(packages),
-                Ok(vec![]),
-                Some(format!(
-                    "Pacman includes AUR/local packages because their source could not be separated. {reason}. Repair repository metadata, then refresh to restore the split."
-                )),
-            );
-        }
-    }
-    (native, foreign, None)
-}
 // Largest-remainder rounding keeps the three displayed percentages at 100%.
 fn percentages(counts: [usize; 3]) -> [u32; 3] {
     let total: usize = counts.iter().sum();
@@ -154,7 +132,7 @@ impl Ring {
         let count = label("Loading…", "subtitle");
         text.append(&count);
         if index == 1 {
-            let hint = label("Includes local packages", "subtitle");
+            let hint = label("Extra repositories", "subtitle");
             hint.set_wrap(true);
             hint.set_max_width_chars(16);
             text.append(&hint);
@@ -320,7 +298,7 @@ pub fn page() -> gtk::Box {
     let caption = label("Your installed software · loading sources…", "subtitle");
     caption.set_wrap(true);
     let status = label(
-        "Explicit Pacman packages and Flatpak apps. AUR includes foreign/local packages. User and system Flatpak installations count separately.",
+        "Software you chose to install. Packages that were only added because something else needs them are not listed.",
         "subtitle",
     );
     status.set_wrap(true);
@@ -354,12 +332,11 @@ pub fn page() -> gtk::Box {
         let caption = caption.clone();
         let rings = rings.clone();
         glib::timeout_add_local(Duration::from_millis(100), move || {
-            let snapshot = match rx.try_recv() {
+            let results: [PackageResult; 3] = match rx.try_recv() {
                 Ok(r) => r,
                 Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Err(_) => InstalledSnapshot { sources: std::array::from_fn(|_| Err("Package query stopped unexpectedly".into())), combined_pacman: None },
+                Err(_) => std::array::from_fn(|_| Err("Package query stopped unexpectedly".into())),
             };
-            let InstalledSnapshot { sources: results, combined_pacman } = snapshot;
             button.set_sensitive(true);
             while let Some(child) = list.first_child() { list.remove(&child); }
             let complete = results.iter().all(Result::is_ok);
@@ -367,25 +344,15 @@ pub fn page() -> gtk::Box {
             let total = counts.iter().sum::<usize>();
             let percents = percentages(counts);
             for (i, ring) in rings.iter().enumerate() {
-                if i == 1 && combined_pacman.is_some() {
-                    ring.update(None, None, 0);
-                    ring.count.set_text("Included in Pacman");
-                    let detail = "AUR/local packages are included in the Pacman total. Repository metadata could not separate their sources.";
-                    ring.canvas.set_tooltip_text(Some(detail));
-                    ring.canvas.update_property(&[gtk::accessible::Property::Label(detail)]);
-                    continue;
-                }
                 ring.update(results[i].as_ref().ok().map(Vec::len), complete.then_some(total), percents[i]);
             }
             caption.set_text(&if complete {
                 if total == 0 { "No installed entries found.".into() }
-                else if combined_pacman.is_some() { format!("{total} installed entries · Pacman includes AUR/local") }
                 else { format!("{total} installed entries · share by source") }
             } else { "Some sources could not be read · percentages unavailable".into() });
-            let mut errors = results.iter().enumerate().filter_map(|(i, result)| result.as_ref().err().map(|e| format!("{}: {e}", SOURCES[i]))).collect::<Vec<_>>();
-            if let Some(warning) = &combined_pacman { errors.insert(0, warning.clone()); }
+            let errors = results.iter().enumerate().filter_map(|(i, result)| result.as_ref().err().map(|e| format!("{}: {e}", SOURCES[i]))).collect::<Vec<_>>();
             status.set_text(&if errors.is_empty() {
-                "Explicit Pacman packages and Flatpak apps. AUR includes foreign/local packages. Refresh after removing software.".into()
+                "Software you chose to install. Refresh after removing something.".into()
             } else { errors.join(" · ") });
             for package in results.into_iter().filter_map(Result::ok).flatten() {
                 let row = gtk::ListBoxRow::new();
@@ -399,20 +366,29 @@ pub fn page() -> gtk::Box {
                 info.append(&title);
                 let source = if let Some(scope) = package.scope {
                     format!("Flatpak · {} · {}", scope.trim_start_matches('-'), package.id)
-                } else if package.source == 1 { "AUR / local".into() } else if combined_pacman.is_some() { "Pacman · includes AUR / local".into() } else { "Pacman · official repositories".into() };
+                } else if package.source == 1 { format!("{} overlay", package.repo) } else { "Gentoo".into() };
                 info.append(&label(&source, "subtitle"));
                 body.append(&info);
                 let remove = gtk::Button::with_label("Remove");
                 remove.set_valign(gtk::Align::Center);
                 let status = status.clone();
-                let clean = gtk::CheckButton::with_label("Also remove unused dependencies and package configs (-Rns)");
-                clean.set_tooltip_text(Some("Also removes unneeded dependencies and disables .pacsave backups for modified package config files. Review Pacman's transaction before confirming."));
+                let clean = gtk::CheckButton::with_label("Afterwards, also look for packages nothing needs any more");
+                clean.set_tooltip_text(Some("Portage lists every unused package and asks before removing them. Your settings are kept."));
                 clean.set_visible(package.scope.is_none());
                 info.append(&clean);
-                remove.connect_clicked(move |_| match crate::management::launch(package.removal_request(clean.is_active())) {
+                let target = package.clone();
+                remove.connect_clicked(move |_| match crate::management::launch(target.removal_request(clean.is_active())) {
                     Ok(()) => status.set_text("Review the removal in your terminal, then refresh this list."),
                     Err(e) => status.set_text(&e),
                 });
+                if package.scope.is_none() {
+                    let features = gtk::Button::with_label("Features");
+                    features.set_valign(gtk::Align::Center);
+                    features.set_tooltip_text(Some("Choose optional features (USE flags)"));
+                    let name = format!("{}::{}", package.id, package.repo);
+                    features.connect_clicked(move |_| crate::portage::flags_window(&name));
+                    body.append(&features);
+                }
                 body.append(&remove);
                 row.set_child(Some(&body));
                 list.append(&row);
@@ -432,42 +408,16 @@ pub fn page() -> gtk::Box {
 mod tests {
     use super::*;
     #[test]
-    fn broken_repository_keeps_local_installed_packages_without_guessing_sources() {
-        let calls = std::cell::RefCell::new(Vec::new());
-        let (native, foreign, warning) = query_pacman(|flag, source| {
-            calls.borrow_mut().push(flag.to_owned());
-            if flag == "-Qe" {
-                Ok(parse_packages("firefox 1\nlocal-tool 2\n", source))
-            } else {
-                Err("error: example: missing required signature\nrepository is invalid".into())
-            }
-        });
-        let packages = native.unwrap();
-        assert_eq!(packages.len(), 2);
-        assert_eq!(packages[1].id, "local-tool");
-        assert!(foreign.unwrap().is_empty());
-        assert!(warning.as_ref().unwrap().contains("includes AUR/local"));
-        assert!(warning.unwrap().contains("missing required signature"));
-        assert_eq!(*calls.borrow(), ["-Qen", "-Qem", "-Qe"]);
-    }
-    #[test]
-    fn healthy_repository_preserves_split_and_local_database_failure_stays_visible() {
-        let (native, foreign, warning) = query_pacman(|flag, source| {
-            assert_ne!(flag, "-Qe");
-            Ok(parse_packages(
-                if flag == "-Qen" {
-                    "firefox 1"
-                } else {
-                    "local-tool 2"
-                },
-                source,
-            ))
-        });
-        assert_eq!(native.unwrap()[0].source, 0);
-        assert_eq!(foreign.unwrap()[0].source, 1);
-        assert!(warning.is_none());
-        let (native, foreign, warning) = query_pacman(|_, _| Err("database unreadable".into()));
-        assert!(native.is_err() && foreign.is_err() && warning.is_none());
+    fn overlays_are_counted_apart_from_gentoo() {
+        let [native, overlay] = split_packages(&serde_json::json!([
+            {"name":"www-client/firefox", "version":"153.9.0", "repo":"gentoo", "slot":"esr"},
+            {"name":"app-misc/cliphist", "version":"0.7.0", "repo":"guru", "slot":"0"},
+            {"name":"--bad", "version":"1", "repo":"gentoo", "slot":"0"},
+        ]));
+        assert_eq!(native.len(), 1);
+        assert_eq!(overlay[0].repo, "guru");
+        assert_eq!(overlay[0].source, 1);
+        assert!(split_packages(&serde_json::json!({"error":"x"}))[0].is_empty());
     }
     #[test]
     #[ignore = "requires a graphical session"]
@@ -519,15 +469,14 @@ mod tests {
     }
     #[test]
     fn package_sources_and_flatpak_scopes_keep_safe_removal_commands() {
-        let native = parse_packages("firefox 1.0\n--invalid 2.0\n", 0);
-        let foreign = parse_packages("local-tool 2.0\n", 1);
+        let [native, _] = split_packages(
+            &serde_json::json!([{"name":"www-client/firefox", "version":"1", "repo":"gentoo"}]),
+        );
         let user = parse_flatpaks("org.mozilla.firefox\tFirefox\t140\n", "--user");
         let system = parse_flatpaks("org.mozilla.firefox\tFirefox\t140\n", "--system");
-        assert_eq!(native.len(), 1);
-        assert_eq!(foreign[0].source, 1);
         assert_eq!(
             native[0].removal_request(false),
-            serde_json::json!({"action":"software-remove", "package":"firefox", "clean":false})
+            serde_json::json!({"action":"portage-remove", "package":"www-client/firefox", "clean":false})
         );
         assert_eq!(
             user[0].removal_request(false),

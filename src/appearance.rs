@@ -64,7 +64,7 @@ type PendingCallback = Option<Box<dyn FnOnce()>>;
 /// Star field rendered once per window size.
 type CachedSky = Option<((i32, i32), gtk::cairo::ImageSurface)>;
 
-/// Opening splash: only the Arch logo, animated on its own borderless,
+/// Opening splash: only the app logo, animated on its own borderless,
 /// transparent window (no app window behind it). `done` runs once when the
 /// animation ends or is skipped (click / Esc), and is where the main window
 /// gets presented.
@@ -322,7 +322,7 @@ fn draw_glow(cr: &gtk::cairo::Context, width: f64, height: f64) {
     }
 }
 
-/// Live system orbits around the home-page Arch logo. Each moon is a real
+/// Live system orbits around the home-page logo. Each moon is a real
 /// reading: CPU (coral, orbit speed = load), memory (ice, moon size = used
 /// share) and network (mint, speed = throughput). The logo brightens with CPU.
 struct LiveOrbits {
@@ -532,7 +532,7 @@ pub fn background(content: &gtk::Box) -> gtk::Overlay {
     };
     let behind = orbit_area(behind, false);
     overlay.add_overlay(&behind);
-    // Keep the system's actual Arch vector logo crisp at every display scale.
+    // Keep the vector logo crisp at every display scale.
     let mut logo_picture = None;
     if let Ok(loader) = gtk::gdk_pixbuf::PixbufLoader::with_type("svg")
         && loader.write(LOGO).is_ok()

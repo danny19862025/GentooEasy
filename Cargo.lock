@@ -3,16 +3,6 @@
 version = 4
 
 [[package]]
-name = "gentooeasy"
-version = "0.1.0"
-dependencies = [
- "gtk4",
- "libadwaita",
- "reqwest",
- "serde_json",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -298,6 +288,16 @@ dependencies = [
  "pango-sys",
  "pkg-config",
  "system-deps",
+]
+
+[[package]]
+name = "gentooeasy"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "libadwaita",
+ "reqwest",
+ "serde_json",
 ]
 
 [[package]]

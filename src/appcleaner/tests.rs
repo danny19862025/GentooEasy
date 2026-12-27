@@ -115,8 +115,9 @@ fn theme_editor() -> gtk::Dialog {
 #[ignore = "requires a graphical session and isolated XDG directories"]
 #[allow(deprecated)]
 fn embedded_cleaner_workflow() {
-    let isolated =
-        PathBuf::from(std::env::var_os("GENTOOEASY_CLEANER_TEST_ROOT").expect("isolated test root"));
+    let isolated = PathBuf::from(
+        std::env::var_os("GENTOOEASY_CLEANER_TEST_ROOT").expect("isolated test root"),
+    );
     assert_eq!(
         isolated.parent(),
         Some(glib::home_dir().join(".cache").as_path())

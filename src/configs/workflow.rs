@@ -686,12 +686,19 @@ pub(super) fn dependency_met(command: &str) -> bool {
         return true;
     }
     matches!(command, "xdg-desktop-portal-hyprland" | "hyprpolkitagent")
-        && std::process::Command::new("pacman")
-            .args(["-Q", command])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        && std::fs::read_dir("/var/db/pkg").is_ok_and(|categories| {
+            categories.flatten().any(|category| {
+                std::fs::read_dir(category.path()).is_ok_and(|packages| {
+                    packages.flatten().any(|package| {
+                        package
+                            .file_name()
+                            .to_string_lossy()
+                            .strip_prefix(command)
+                            .is_some_and(|rest| rest.starts_with('-'))
+                    })
+                })
+            })
+        })
 }
 
 fn applied_toast(plan: &Plan, backup: PathBuf, status: &gtk::Label, refresh: &gtk::Button) {

@@ -7,17 +7,24 @@ use std::{
 };
 
 const HELPER: &str = include_str!("../scripts/system-management.py");
-fn source() -> String {
-    format!(
-        "import types, sys\n_core = types.ModuleType('management')\nexec({}, _core.__dict__)\nsys.modules['management'] = _core\n{}",
-        serde_json::to_string(HELPER).expect("helper string"),
-        include_str!("../scripts/workbench.py")
-    )
+const PORTAGE: &str = include_str!("../scripts/portage_easy.py");
+const WORKBENCH: &str = include_str!("../scripts/workbench.py");
+/// Each helper travels as its own argument: Linux limits one argument to 128 KiB.
+const BOOTSTRAP: &str = "import sys, types
+_sources, sys.argv[1:4] = sys.argv[1:4], []
+for _name, _text in zip(('management', 'portage_easy'), _sources):
+    _module = types.ModuleType(_name)
+    sys.modules[_name] = _module
+    exec(compile(_text, _name + '.py', 'exec'), _module.__dict__)
+exec(compile(_sources[2], 'workbench.py', 'exec'))
+";
+fn helper_args() -> [&'static str; 6] {
+    ["-I", "-c", BOOTSTRAP, HELPER, PORTAGE, WORKBENCH]
 }
 
 pub(crate) fn inspect(request: Value) -> Result<String, String> {
-    let mut child = Command::new("python3")
-        .args(["-c", &source()])
+    let mut child = Command::new("/usr/bin/python3")
+        .args(helper_args())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -33,8 +40,34 @@ pub(crate) fn inspect(request: Value) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        let error = String::from_utf8_lossy(&out.stderr);
+        Err(error
+            .trim()
+            .trim_start_matches("Operation failed: ")
+            .to_owned())
     }
+}
+
+/// Ask the Portage helper a read-only question and read its JSON answer.
+pub(crate) fn portage(request: Value) -> Result<Value, String> {
+    // Desktop tests supply answers, so they look the same on every computer.
+    #[cfg(test)]
+    if let Some(path) = std::env::var_os("GENTOOEASY_PORTAGE_FIXTURE") {
+        let answers: Value =
+            serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let action = request["action"].as_str().unwrap_or_default();
+        let term = request["terms"][0].as_str().unwrap_or_default();
+        if term.starts_with("fire") {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+        let scope = request["scope"].as_str().unwrap_or_default();
+        return [format!("{action} {scope} {term}"), action.to_owned()]
+            .iter()
+            .find_map(|key| answers.get(key).cloned())
+            .ok_or_else(|| format!("No fixture for {request}"));
+    }
+    serde_json::from_str(&inspect(request)?).map_err(|e| format!("Unexpected Portage answer: {e}"))
 }
 
 pub(crate) fn launch(request: Value) -> Result<(), String> {
@@ -43,21 +76,27 @@ pub(crate) fn launch(request: Value) -> Result<(), String> {
     crate::terminal_with_lock(terminal_args(request), false)
 }
 
+/// Run a terminal operation in the terminal this process already belongs to.
+pub(crate) fn run_here(request: Value) -> gtk::glib::ExitCode {
+    let args = terminal_args(request);
+    match Command::new(&args[0]).args(&args[1..]).status() {
+        Ok(status) if status.success() => gtk::glib::ExitCode::SUCCESS,
+        _ => gtk::glib::ExitCode::FAILURE,
+    }
+}
+
 fn terminal_args(request: Value) -> Vec<String> {
-    vec![
-        "python3".into(),
-        "-c".into(),
-        source(),
-        "--terminal".into(),
-        request.to_string(),
-    ]
+    let mut args = vec!["/usr/bin/python3".to_owned()];
+    args.extend(helper_args().map(String::from));
+    args.extend(["--terminal".into(), request.to_string()]);
+    args
 }
 
 pub fn update(snapshot: &str) -> Result<(), String> {
     if !["none", "snapper", "timeshift"].contains(&snapshot) {
         return Err("Invalid snapshot provider".into());
     }
-    launch(json!({"action":"official", "snapshot":snapshot, "aur":true}))
+    launch(json!({"action":"portage-update", "snapshot":snapshot}))
 }
 
 pub(crate) fn read_button(
@@ -196,7 +235,7 @@ fn no_snapshot_tool(parent: &gtk::ApplicationWindow, reason: &str, status: &gtk:
     let conflict = reason.starts_with("Both Snapper and Timeshift");
     let mut buttons = vec!["Close", "Make a file backup instead"];
     if !conflict {
-        buttons.push("Install Timeshift");
+        buttons.push("Install Timeshift (GURU overlay)");
     }
     let weak = parent.downgrade();
     let status = status.clone();
@@ -211,8 +250,8 @@ fn no_snapshot_tool(parent: &gtk::ApplicationWindow, reason: &str, status: &gtk:
             let Some(parent) = weak.upgrade() else { return; };
             match choice {
                 Ok(1) => crate::snapshots::dialog(&parent),
-                Ok(2) => match crate::terminal(
-                    ["sudo", "pacman", "-S", "--needed", "timeshift"].map(String::from).to_vec(),
+                Ok(2) => match launch(
+                    json!({"action":"portage-install", "packages":["app-backup/timeshift"]}),
                 ) {
                     Ok(()) => status.set_text("Installing Timeshift in the terminal. When it finishes, open Timeshift from your app menu, choose RSYNC and a backup drive, then click Create Snapshot again."),
                     Err(error) => status.set_text(&error),
@@ -359,6 +398,29 @@ pub fn page(parent: &gtk::ApplicationWindow, kind: &str) -> gtk::Box {
                     crate::system_tools::update_dialog(&parent, &update_status);
                 }
             });
+            for (title, action) in [
+                ("List Gentoo News", "portage-news"),
+                (
+                    "Check for Config Files Waiting for Review",
+                    "portage-configs",
+                ),
+            ] {
+                read_button(&body, title, json!({"action":action}), &text, &status);
+            }
+            terminal_button(
+                &body,
+                "Read Unread Gentoo News…",
+                "portage-read-news",
+                vec![],
+                &status,
+            );
+            terminal_button(
+                &body,
+                "Review Config Files…",
+                "portage-review-configs",
+                vec![],
+                &status,
+            );
             terminal_button(
                 &body,
                 "Update Flatpak Separately…",
@@ -374,8 +436,8 @@ pub fn page(parent: &gtk::ApplicationWindow, kind: &str) -> gtk::Box {
                 &status,
             );
             body.append(&gtk::LinkButton::with_label(
-                "https://archlinux.org/news/",
-                "Read Arch News / Manual Intervention Notices ↗",
+                "https://www.gentoo.org/support/news-items/",
+                "Gentoo News on the Web ↗",
             ));
         }
         _ => {
@@ -401,7 +463,7 @@ pub fn page(parent: &gtk::ApplicationWindow, kind: &str) -> gtk::Box {
                 &status,
             );
             body.append(&gtk::LinkButton::with_label(
-                "https://wiki.archlinux.org/title/NVIDIA",
+                "https://wiki.gentoo.org/wiki/NVIDIA/nvidia-drivers",
                 "Review NVIDIA Generation and Kernel Compatibility ↗",
             ));
         }
@@ -429,10 +491,11 @@ mod tests {
     #[test]
     fn management_terminal_leaves_package_lock_to_helper() {
         let args =
-            super::terminal_args(serde_json::json!({"action":"official", "snapshot":"none"}));
+            super::terminal_args(serde_json::json!({"action":"portage-update", "snapshot":"none"}));
         let command = crate::terminal_command(args.clone(), false).unwrap();
         assert_eq!(command, args);
-        assert_eq!(command[0], "python3");
+        assert_eq!(command[0], "/usr/bin/python3");
+        assert!(command.iter().all(|arg| arg.len() < 128 * 1024));
         let guarded = crate::terminal_command(args, true).unwrap();
         assert_eq!(guarded[0], "flock");
     }

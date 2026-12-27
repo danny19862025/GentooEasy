@@ -1,4 +1,4 @@
-use super::{Package, terminal};
+use super::Package;
 use reqwest::{StatusCode, blocking::Client, header};
 use serde_json::Value;
 use std::{
@@ -8,43 +8,8 @@ use std::{
 };
 
 const API: &str = "https://api.github.com";
-const BUILD: &str = include_str!("../scripts/github-build.sh");
 type Cache = HashMap<String, (Instant, Vec<Package>)>;
 type RecipeCache = Mutex<HashMap<String, (Instant, bool)>>;
-pub const FEATURED_REPO: &str = "danny19862025/GentooEasy";
-
-pub fn is_featured(package: &Package) -> bool {
-    package.source == "GitHub" && package.name.eq_ignore_ascii_case(FEATURED_REPO)
-}
-pub fn featured() -> Package {
-    Package {
-        name: FEATURED_REPO.into(),
-        version: "Featured".into(),
-        description:
-            "Danny’s Gentoo Easy · software browser, config presets and backups for Arch Linux".into(),
-        source: "GitHub".into(),
-        remote: String::new(),
-        installed: false,
-    }
-}
-pub fn add_featured(query: &str, packages: &mut Vec<Package>) {
-    let query = query.to_ascii_lowercase();
-    if ![
-        "gentooeasy",
-        "easyarch",
-        "danny19862025",
-        "arch easy",
-        "easy arch",
-    ]
-    .iter()
-    .any(|term| query.contains(term))
-    {
-        return;
-    }
-    packages.retain(|p| !is_featured(p));
-    packages.insert(0, featured());
-}
-
 pub fn valid_repo(name: &str) -> bool {
     let parts: Vec<_> = name.split('/').collect();
     parts.len() == 2
@@ -191,9 +156,9 @@ fn recipe_exists(
         return Ok(*exists);
     }
     let response = client
-        .get(format!("{api}/repos/{name}/contents/PKGBUILD"))
+        .get(format!("{api}/repos/{name}/contents/profiles/repo_name"))
         .send()
-        .map_err(|_| "Could not verify GitHub PKGBUILD".to_owned())?;
+        .map_err(|_| "Could not check the GitHub overlay".to_owned())?;
     let exists = if response.status() == StatusCode::NOT_FOUND {
         false
     } else {
@@ -216,7 +181,10 @@ fn search_cached(
     query: &str,
     recipes: &RecipeCache,
 ) -> Result<Vec<Package>, String> {
-    let query = format!("{} PKGBUILD in:name,description,readme", query.trim());
+    let query = format!(
+        "{} gentoo overlay in:name,description,readme,topics",
+        query.trim()
+    );
     let data = json(
         client
             .get(format!("{api}/search/repositories"))
@@ -228,7 +196,7 @@ fn search_cached(
         .as_array()
         .ok_or("Unexpected GitHub repository response")?;
     // Repository search matches metadata, not filenames. Verify the build file
-    // before offering a build action; four workers bound request concurrency.
+    // before offering to add an overlay; four workers bound request concurrency.
     let mut results = Vec::new();
     let mut failures = Vec::new();
     for batch in items.iter().take(20).collect::<Vec<_>>().chunks(4) {
@@ -262,6 +230,7 @@ fn search_cached(
                             source: "GitHub".into(),
                             remote: String::new(),
                             installed: false,
+                            state: String::new(),
                         }))
                     })
                 })
@@ -295,20 +264,10 @@ pub fn install(package: &Package) -> Result<(), String> {
     if !valid_repo(&package.name) {
         return Err("Invalid GitHub repository".into());
     }
-    for tool in ["git", "makepkg"] {
-        if !super::available(tool) {
-            return Err(format!(
-                "GitHub builds require {tool}. Run Setup Gentoo Easy to install build tools."
-            ));
-        }
-    }
-    terminal(vec![
-        "/usr/bin/bash".into(),
-        "-c".into(),
-        BUILD.into(),
-        "gentooeasy-github".into(),
-        package.name.clone(),
-    ])
+    super::management::launch(serde_json::json!({
+        "action": "portage-overlay",
+        "url": format!("https://github.com/{}", package.name),
+    }))
 }
 
 #[cfg(test)]
@@ -319,50 +278,16 @@ mod tests {
         net::TcpListener,
     };
     #[test]
-    fn featured_repository_is_first_and_not_duplicated() {
-        let mut packages = vec![
-            featured(),
-            Package {
-                name: "other/repo".into(),
-                ..featured()
-            },
-        ];
-        add_featured("gentooeasy", &mut packages);
-        add_featured("danny19862025", &mut packages);
-        assert_eq!(packages.len(), 2);
-        assert!(is_featured(&packages[0]));
-        assert_eq!(
-            super::super::package_page(&packages[0]).unwrap().0,
-            "https://github.com/danny19862025/GentooEasy"
-        );
-        for query in ["firefox", "fish", "browser", "ghostty", "arch", ""] {
-            let mut packages = vec![];
-            add_featured(query, &mut packages);
-            assert!(packages.is_empty(), "Unrelated query: {query}");
-        }
-        for query in [
-            "Gentoo Easy",
-            "easyarch",
-            "arch easy",
-            "danny19862025/GentooEasy",
-        ] {
-            let mut packages = vec![];
-            add_featured(query, &mut packages);
-            assert!(is_featured(&packages[0]));
-        }
-    }
-
-    #[test]
     #[ignore = "uses the public GitHub API"]
     fn live_public_search() {
         let packages = search_github("fish").unwrap();
         eprintln!(
-            "Verified GitHub build results: {:?}",
+            "Verified GitHub overlays: {:?}",
             packages.iter().map(|p| &p.name).collect::<Vec<_>>()
         );
         assert!(
             !packages.is_empty(),
-            "A common Arch query must find buildable repositories"
+            "A common query must find Gentoo overlays"
         );
     }
 
@@ -468,14 +393,15 @@ mod tests {
                     .contains("authorization: bearer fixture-token")
             );
             if request.starts_with("GET /search/repositories?") {
-                assert!(request.contains("q=fish+config+arch+PKGBUILD"));
+                assert!(request.contains("q=fish+config+gentoo+overlay"));
                 assert!(request.contains("per_page=20"));
                 (200, serde_json::json!({"items": [
                     {"full_name":"danny/dotfiles", "description":"fish with starship", "stargazers_count":12},
                     {"full_name":"test/missing"}, {"full_name":"test/directory"},
                     {"full_name":"../../payload"}, {"full_name":"test/private", "private":true}
                 ]}).to_string())
-            } else if request.starts_with("GET /repos/danny/dotfiles/contents/PKGBUILD ") {
+            } else if request.starts_with("GET /repos/danny/dotfiles/contents/profiles/repo_name ")
+            {
                 (200, r#"{"type":"file","size":100}"#.into())
             } else if request.starts_with("GET /repos/test/directory/") {
                 (200, r#"{"type":"dir"}"#.into())
@@ -483,12 +409,8 @@ mod tests {
                 (404, "{}".into())
             }
         });
-        let packages = search_with(
-            &client(Some("fixture-token")).unwrap(),
-            &url,
-            "fish config arch",
-        )
-        .unwrap();
+        let packages =
+            search_with(&client(Some("fixture-token")).unwrap(), &url, "fish config").unwrap();
         server.join().unwrap();
         assert_eq!(packages.len(), 1);
         let p = &packages[0];
@@ -513,7 +435,7 @@ mod tests {
             }
         });
         assert_eq!(
-            search_with(&client(None).unwrap(), &url, "arch")
+            search_with(&client(None).unwrap(), &url, "fish")
                 .unwrap()
                 .len(),
             20
@@ -532,7 +454,7 @@ mod tests {
         ] {
             let (url, server) = mock(1, move |_| (code, body.into()));
             assert!(
-                search_with(&client(None).unwrap(), &url, "arch")
+                search_with(&client(None).unwrap(), &url, "fish")
                     .unwrap_err()
                     .contains(message)
             );
