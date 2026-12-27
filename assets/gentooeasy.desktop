@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Gentoo Easy
+Comment=Browse, install and maintain Gentoo software (unofficial)
+Exec=gentooeasy
+Icon=gentooeasy
+Terminal=false
+Categories=Settings;PackageManager;
+Keywords=Gentoo;Linux;Portage;emerge;USE;Overlay;Flatpak;Configs;
+StartupNotify=true
+StartupWMClass=io.github.gentooeasy.GentooEasy

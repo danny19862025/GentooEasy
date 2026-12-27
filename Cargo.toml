@@ -1,0 +1,18 @@
+[package]
+name = "gentooeasy"
+version = "0.1.0"
+edition = "2024"
+description = "A beginner-friendly Gentoo software browser"
+license = "MIT"
+repository = "https://github.com/danny19862025/GentooEasy"
+readme = "README.md"
+
+[dependencies]
+adw = { version = "0.8", package = "libadwaita", features = ["v1_2"] }
+gtk = { package = "gtk4", version = "=0.10.3", features = ["v4_10"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
