@@ -76,15 +76,16 @@ class ManagementTests(unittest.TestCase):
     def test_running_package_tools_and_disk_space(self):
         def running(line):
             return lambda _: 'init\n' + line + '\n'
-        for line, name in [('/usr/bin/python3.14 /usr/lib/python-exec/python3.14/emerge --sync', 'emerge'), ('/usr/libexec/packagekitd', 'packagekitd')]:
-            with self.assertRaisesRegex(m.OperationError, name):
-                m.preflight(10**12, running(line))
-        self.assertEqual(m.preflight(10**12, running('nano --view emerge.log')), 'Ready')
-        self.assertEqual(m.preflight(10**12, running('/usr/bin/python3.14 /usr/bin/emerge --ask=n --pretend a/b')), 'Ready')
-        self.assertEqual(m.preflight(10, running('x'), building=False), 'Ready', 'A full disk must not stop cleaning up')
-        with self.assertRaisesRegex(m.OperationError, '2 GiB'):
-            m.preflight(10, running('x'))
-        self.assertIn('may not fit', m.preflight(5 * 1024**3, running('x')))
+        with patch.object(m.shutil, 'which', return_value='/usr/bin/emerge'):
+            for line, name in [('/usr/bin/python3.14 /usr/lib/python-exec/python3.14/emerge --sync', 'emerge'), ('/usr/libexec/packagekitd', 'packagekitd')]:
+                with self.assertRaisesRegex(m.OperationError, name):
+                    m.preflight(10**12, running(line))
+            self.assertEqual(m.preflight(10**12, running('nano --view emerge.log')), 'Ready')
+            self.assertEqual(m.preflight(10**12, running('/usr/bin/python3.14 /usr/bin/emerge --ask=n --pretend a/b')), 'Ready')
+            self.assertEqual(m.preflight(10, running('x'), building=False), 'Ready', 'A full disk must not stop cleaning up')
+            with self.assertRaisesRegex(m.OperationError, '2 GiB'):
+                m.preflight(10, running('x'))
+            self.assertIn('may not fit', m.preflight(5 * 1024**3, running('x')))
         with patch.object(m.shutil, 'which', return_value=None), self.assertRaisesRegex(m.OperationError, 'needs a Gentoo system'):
             m.preflight(10**12, running('x'))
 

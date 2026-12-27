@@ -110,7 +110,8 @@ class WorkbenchTests(unittest.TestCase):
             w.dispatch({'action': 'brightness', 'percent': '50'}, interactive=True)
 
     def test_conflicting_power_managers_and_invalid_brightness(self):
-        with patch.object(w.os, 'geteuid', return_value=1000), patch.object(w, 'run', return_value='active') as runner:
+        with patch.object(w.os, 'geteuid', return_value=1000), patch.object(w, 'run', return_value='active') as runner, \
+                patch.object(w, 'service_state', return_value='active'):
             with self.assertRaisesRegex(w.Error, 'Conflicting'):
                 w.dispatch({'action': 'power-profile', 'profile': 'balanced'}, True)
             self.assertFalse(any('set' in call.args[0] for call in runner.call_args_list))
