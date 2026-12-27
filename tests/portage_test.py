@@ -25,6 +25,12 @@ def load(name, file):
 core = load('management', 'system-management.py')
 p = load('portage_easy', 'portage_easy.py')
 
+try:
+    import portage  # noqa: F401
+    GENTOO = Path('/var/db/repos/gentoo/profiles').is_dir()
+except ImportError:
+    GENTOO = False
+
 # Real output from Portage 3.0.83, shortened.
 OVERLAY = '''These are the packages that would be merged, in order:
 
@@ -380,13 +386,6 @@ class Searching(unittest.TestCase):
         self.assertEqual(hidden, ['/etc/private'])
         with patch.object(p, 'config_updates', side_effect=lambda unreadable: unreadable.append('/etc/private') or []):
             self.assertIn('were not checked', p.config_report())
-
-
-try:
-    import portage  # noqa: F401
-    GENTOO = Path('/var/db/repos/gentoo/profiles').is_dir()
-except ImportError:
-    GENTOO = False
 
 
 @unittest.skipUnless(GENTOO, 'needs a Gentoo system')
