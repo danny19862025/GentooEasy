@@ -5,6 +5,8 @@ A beginner-friendly desktop app for finding, installing and looking after softwa
 
 **This is an unofficial app. It is not made or endorsed by the Gentoo Foundation.**
 
+**This is an early version.** Searching and previews have been tested on a real Gentoo system. Real installs, updates, removals and changes to `/etc/portage` have not been tested yet. Try it on a test computer or virtual machine first, and read each preview before you say yes. Please [report problems](https://github.com/danny19862025/GentooEasy/issues).
+
 ## What it does
 
 - **Search** Gentoo packages, overlays, Flatpak and GitHub together. Each result says whether it is ready-made or gets built on your computer, and whether anything holds it back.
@@ -25,13 +27,43 @@ Portage settings are only written after you say yes. `/etc/portage` is backed up
 
 You need a Gentoo desktop with GTK 4.10 or newer, libadwaita 1.2 or newer, Python 3, `sudo`, and one of these terminals: Ghostty, foot, Alacritty, WezTerm, Konsole, Kitty, GNOME Terminal, Xfce Terminal or xterm.
 
+### Ready-made program (64-bit Intel or AMD)
+
+1. Install what the app needs:
+
+   ```sh
+   sudo emerge --ask --noreplace gui-libs/gtk gui-libs/libadwaita media-libs/fontconfig net-misc/curl sys-auth/polkit
+   ```
+
+2. Download the `.tar.gz` file from the [latest release](https://github.com/danny19862025/GentooEasy/releases), unpack it, open a terminal in the unpacked folder and run:
+
+   ```sh
+   install -Dm755 gentooeasy ~/.local/bin/gentooeasy
+   ```
+
+   ```sh
+   bash scripts/install-desktop.sh
+   ```
+
+3. Open **Gentoo Easy** from your app menu and click **Setup Gentoo Easy**. It offers the tools the app uses, the GURU overlay and Flathub. Each step asks first.
+
+### Build it yourself
+
 1. Install what the build needs:
 
    ```sh
-   sudo emerge --ask --noreplace gui-libs/gtk gui-libs/libadwaita net-misc/curl sys-auth/polkit dev-lang/rust-bin
+   sudo emerge --ask --noreplace gui-libs/gtk gui-libs/libadwaita net-misc/curl sys-auth/polkit dev-vcs/git dev-lang/rust-bin
    ```
 
-2. In the Gentoo Easy folder, build and install it for your user:
+2. Download the code, then build and install it for your user:
+
+   ```sh
+   git clone https://github.com/danny19862025/GentooEasy.git
+   ```
+
+   ```sh
+   cd GentooEasy
+   ```
 
    ```sh
    cargo install --path . --locked
@@ -41,16 +73,14 @@ You need a Gentoo desktop with GTK 4.10 or newer, libadwaita 1.2 or newer, Pytho
    bash scripts/install-desktop.sh
    ```
 
-3. Open **Gentoo Easy** from your app menu and click **Setup Gentoo Easy**. It offers the tools the app uses, the GURU overlay and Flathub. Each step asks first.
+3. Open it and run the setup, as in step 3 above.
 
-If the app does not open, make sure `~/.cargo/bin` is on your `PATH`.
-
-There is also a [live ebuild](packaging/overlay/app-portage/gentoo-easy/gentoo-easy-9999.ebuild) for a local overlay. It downloads from GitHub, so it only works once the repository is public.
+There is also a [live ebuild](packaging/overlay/app-portage/gentoo-easy/gentoo-easy-9999.ebuild) for a local overlay. It always builds the newest code from GitHub.
 
 ### Remove it
 
 ```sh
-rm -f ~/.cargo/bin/gentooeasy ~/.local/share/applications/gentooeasy.desktop ~/.local/share/icons/hicolor/scalable/apps/gentooeasy.svg
+rm -f ~/.cargo/bin/gentooeasy ~/.local/bin/gentooeasy ~/.local/share/applications/gentooeasy.desktop ~/.local/share/icons/hicolor/scalable/apps/gentooeasy.svg
 ```
 
 Your settings stay in `~/.config/gentooeasy`.

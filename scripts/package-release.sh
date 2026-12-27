@@ -6,7 +6,8 @@ cd "$root"
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
 arch=$(uname -m)
 name="gentooeasy-${version}-${arch}-linux"
-cargo build --release --locked --offline
+# Panic messages would otherwise carry the builder's home folder path.
+RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" cargo build --release --locked --offline
 mkdir -p dist
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
