@@ -23,6 +23,8 @@ A beginner-friendly desktop app for finding, installing and looking after softwa
 
 <p align="center"><img src="docs/images/home.png" alt="Gentoo Easy home page with the search box, the list of pages and the main buttons" width="800" /></p>
 
+<p align="center"><img src="docs/images/search.png" alt="Search results for mpv, each saying whether it is ready-made or gets built on this computer" width="800" /></p>
+
 | See what will change before you install | Choose optional features (USE flags) |
 | --- | --- |
 | <img src="docs/images/preview.png" alt="Install preview listing two packages and a setting that needs your OK" width="400" /> | <img src="docs/images/features.png" alt="Feature switches for the mpv video player, each with a short description" width="400" /> |
