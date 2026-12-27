@@ -19,6 +19,14 @@ A beginner-friendly desktop app for finding, installing and looking after softwa
 
 **This is an early version.** Searching and previews have been tested on a real Gentoo system. Real installs, updates, removals and changes to `/etc/portage` have not been tested yet. Try it on a test computer or virtual machine first, and read each preview before you say yes. Please [report problems](https://github.com/danny19862025/GentooEasy/issues).
 
+## Screenshots
+
+<p align="center"><img src="docs/images/home.png" alt="Gentoo Easy home page with the search box, the list of pages and the main buttons" width="800" /></p>
+
+| See what will change before you install | Choose optional features (USE flags) |
+| --- | --- |
+| <img src="docs/images/preview.png" alt="Install preview listing two packages and a setting that needs your OK" width="400" /> | <img src="docs/images/features.png" alt="Feature switches for the mpv video player, each with a short description" width="400" /> |
+
 ## What it does
 
 - **Search** Gentoo packages, overlays, Flatpak and GitHub together. Each result says whether it is ready-made or gets built on your computer, and whether anything holds it back.
