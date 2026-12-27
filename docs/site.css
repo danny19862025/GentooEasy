@@ -683,14 +683,20 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
    fills the stage; it shrinks onto the screenshot's own sidebar, which then
    fades in at its natural size as the hero text settles into place. */
 .js .hero-track { height: 205vh; }
-.js .hero { position: sticky; top: var(--edge); min-height: calc(100vh - 2 * var(--edge)); overflow: clip; }
+.js .hero {
+  position: sticky;
+  top: var(--edge);
+  min-height: calc(100vh - 2 * var(--edge));
+  padding-top: clamp(88px, 9.5vw, 124px);
+  overflow: clip;
+}
 .hero-copy { position: relative; z-index: 2; }
 .stage { position: relative; z-index: 1; }
 .shot-wrap { position: relative; width: 100%; max-width: 620px; }
 .shot-frame { width: 100%; }
 .shot-frame img { transition: opacity 260ms var(--ease); }
-.js .shot-frame { opacity: calc((var(--z, 1) - 0.8) * 6.5); }
-.js .stage figcaption { opacity: calc((var(--z, 1) - 0.7) * 3.4); }
+.js .shot-frame { opacity: calc((var(--z, 1) - 0.72) * 5.2); }
+.js .stage figcaption { opacity: calc((var(--z, 1) - 0.64) * 3.4); }
 .js .hero h1 { transform-origin: 0 50%; scale: calc(1 + (1 - var(--z, 1)) * 0.12); translate: 0 calc((1 - var(--z, 1)) * 40px); }
 .js .hero .lead { translate: 0 calc((1 - var(--z, 1)) * 70px); opacity: calc(0.45 + var(--z, 1) * 0.55); }
 .js .hero .actions { translate: 0 calc((1 - var(--z, 1)) * 100px); }
@@ -715,12 +721,12 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
     inset 0 0 0 1px rgba(220, 217, 235, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     0 34px 66px -28px rgba(10, 8, 24, 0.82);
-  /* Shrinks over the first 80% of the scroll, then cross-fades onto home.png. */
-  --zz: min(var(--z, 1) / 0.8, 1);
+  /* Shrinks over the first 72% of the scroll, then cross-fades cleanly onto home.png. */
+  --zz: min(var(--z, 1) / 0.72, 1);
   transform-origin: 50% 48%;
-  translate: calc((1 - var(--zz)) * 210px) 0;
-  scale: calc(1 + (1 - var(--zz)) * 1.15);
-  opacity: calc((0.97 - var(--z, 1)) * 7);
+  translate: calc((1 - var(--zz)) * 185px) 0;
+  scale: calc(1 + (1 - var(--zz)) * 0.62);
+  opacity: calc((0.88 - var(--z, 1)) * 6.5);
   pointer-events: none;
 }
 .js .rail-model { display: flex; }
