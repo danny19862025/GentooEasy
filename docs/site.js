@@ -17,6 +17,8 @@ function show(tab) {
   const next = new Image();
   next.src = new URL(`images/${tab.dataset.shot}.png`, window.location.href).href;
   const swap = () => {
+    // A slower picture from an earlier click must not replace this one.
+    if (tab.getAttribute("aria-selected") !== "true") return;
     shot.src = next.src;
     shot.alt = tab.dataset.alt;
     shot.classList.remove("swapping");
@@ -64,6 +66,8 @@ function splitStatement(statement) {
 
 const clamp01 = (n) => Math.min(Math.max(n, 0), 1);
 const LENS_ZOOM = 1.6;
+// site.css fades the screenshot tabs in from this point of the zoom.
+const TABS_VISIBLE_AT = 0.64;
 
 // How far the pinned hero has zoomed out: 0 while the track's top is at the
 // top of the view, 1 once the track has scrolled by its spare height. Where
@@ -100,7 +104,8 @@ function followScroll() {
   const hero = document.querySelector(".hero");
   const statement = document.getElementById("statement");
   const lens = document.getElementById("lens");
-  if (!track || !hero || !statement || !lens) return;
+  const caption = document.querySelector(".stage figcaption");
+  if (!track || !hero || !statement || !lens || !caption) return;
   const copy = lens.querySelector(".lens-copy");
   const words = splitStatement(statement);
   copy.innerHTML = statement.innerHTML;
@@ -113,7 +118,9 @@ function followScroll() {
   const update = () => {
     queued = false;
     const vh = window.innerHeight;
-    hero.style.setProperty("--z", heroZoom(track, hero).toFixed(4));
+    const zoom = heroZoom(track, hero);
+    hero.style.setProperty("--z", zoom.toFixed(4));
+    caption.style.pointerEvents = zoom < TABS_VISIBLE_AT ? "none" : "";
     const box = statement.getBoundingClientRect();
     const progress = clamp01((vh * 0.85 - box.top) / (vh * 0.5 + box.height * 0.5));
     const lit = Math.round(progress * words.length);
@@ -123,6 +130,13 @@ function followScroll() {
     const at = pointer || lensPath(statement, lens, clamp01((vh - box.top) / (vh + box.height)));
     placeLens(lens, copy, at.x, at.y);
   };
+
+  // Keyboard focus can reach the tabs before the scroll has revealed them.
+  caption.addEventListener("focusin", () => {
+    if (heroZoom(track, hero) === 1) return;
+    const run = track.offsetHeight - hero.offsetHeight;
+    window.scrollTo({ top: window.scrollY + track.getBoundingClientRect().top + run });
+  });
 
   const wrap = statement.parentElement;
   wrap.addEventListener("pointermove", (e) => {
@@ -164,18 +178,19 @@ tabs.forEach((tab, i) => {
 });
 
 document.querySelectorAll(".copy-btn").forEach((btn) => {
+  let resetTimer;
   btn.addEventListener("click", async () => {
     const target = document.getElementById(btn.dataset.copy);
     if (!target) return;
     try {
       await navigator.clipboard.writeText(target.textContent.trim());
-      const prev = btn.textContent;
       btn.textContent = "Copied";
-      setTimeout(() => {
-        btn.textContent = prev;
-      }, 1600);
     } catch {
       btn.textContent = "Select & copy";
     }
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      btn.textContent = "Copy";
+    }, 1600);
   });
 });
