@@ -349,6 +349,7 @@ class Searching(unittest.TestCase):
         self.assertIn('licence', p.plain_mask(['google-chrome license(s)']))
         self.assertIn('not made for', p.plain_mask(['missing keyword']))
 
+    @unittest.skipUnless(GENTOO, 'needs a Gentoo system')
     def test_description_index_refreshes_only_after_a_sync(self):
         with tempfile.TemporaryDirectory() as folder:
             repo, cache = Path(folder) / 'repo', Path(folder) / 'cache'

@@ -31,7 +31,11 @@ jobs:
       - name: Python tests
         if: ${{ !cancelled() }}
         run: |
-          for test in tests/*_test.py tests/{gaming,developer,snapshot,github_release}_smoke.py; do python3 "$test"; done
+          failed=()
+          for test in tests/*_test.py tests/{gaming,developer,snapshot,github_release}_smoke.py; do
+            python3 "$test" || failed+=("$test")
+          done
+          if ((${#failed[@]})); then echo "Failed: ${failed[*]}"; exit 1; fi
       - name: Desktop tests (software rendering)
         if: ${{ !cancelled() }}
         run: GENTOOEASY_PREBUILT_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a python3 tests/native_ui_smoke.py
