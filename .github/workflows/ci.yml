@@ -13,18 +13,30 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libfontconfig-dev python3-cryptography desktop-file-utils rclone fish lua5.4 xvfb dbus-x11
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libfontconfig-dev python3-cryptography desktop-file-utils fish lua5.4 xvfb dbus-x11
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
+      - name: Install the rclone version Gentoo has
+        # Ubuntu's rclone is too old for `listremotes --json`.
+        run: |
+          curl -fsSLO https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.deb
+          echo "4518e2fe43af85d241153f03e85e0fc16f52d89c07425fc500cfa23b8b59d108  rclone-v1.76.1-linux-amd64.deb" | sha256sum --check
+          sudo dpkg -i rclone-v1.76.1-linux-amd64.deb
+          rm rclone-v1.76.1-linux-amd64.deb
       - run: cargo fetch --locked
       - run: cargo test --offline
+      # The steps below also run after a failure, so one run shows every problem.
       - run: cargo clippy --offline --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
       - name: Python tests
+        if: ${{ !cancelled() }}
         run: |
           for test in tests/*_test.py tests/{gaming,developer,snapshot,github_release}_smoke.py; do python3 "$test"; done
       - name: Desktop tests (software rendering)
+        if: ${{ !cancelled() }}
         run: GENTOOEASY_PREBUILT_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a python3 tests/native_ui_smoke.py
       - name: Presets, launcher and scripts
+        if: ${{ !cancelled() }}
         run: |
           luac5.4 -p presets/hypr/hyprland.lua
           lua5.4 tests/validate-hyprland.lua presets/hypr/hyprland.lua
