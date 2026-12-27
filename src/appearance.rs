@@ -453,29 +453,31 @@ impl LiveOrbits {
             }
             let _ = cr.restore();
         }
-        if front {
-            // Fixed legend under the logo: one row per moon, never colliding.
-            cr.select_font_face(
-                "Sans",
-                gtk::cairo::FontSlant::Normal,
-                gtk::cairo::FontWeight::Bold,
-            );
-            cr.set_font_size(11.5);
-            for (i, label) in self.labels.iter().enumerate() {
-                let (r, g, b) = Self::COLOURS[i];
-                let row = y + 128.0 + 19.0 * i as f64;
-                cr.set_source_rgba(r, g, b, 0.95);
-                cr.arc(x - 58.0, row - 4.0, 4.0, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-                cr.set_source_rgba(r, g, b, 0.85);
-                cr.move_to(x - 46.0, row);
-                let _ = cr.show_text(label);
-            }
+    }
+
+    /// Fixed legend under the logo: one row per moon, never colliding.
+    fn draw_legend(&self, cr: &gtk::cairo::Context, width: f64, height: f64) {
+        let (x, y) = (width - 235.0, height * 0.5);
+        cr.select_font_face(
+            "Sans",
+            gtk::cairo::FontSlant::Normal,
+            gtk::cairo::FontWeight::Bold,
+        );
+        cr.set_font_size(11.5);
+        for (i, label) in self.labels.iter().enumerate() {
+            let (r, g, b) = Self::COLOURS[i];
+            let row = y + 128.0 + 19.0 * i as f64;
+            cr.set_source_rgba(r, g, b, 0.95);
+            cr.arc(x - 58.0, row - 4.0, 4.0, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+            cr.set_source_rgba(r, g, b, 0.85);
+            cr.move_to(x - 46.0, row);
+            let _ = cr.show_text(label);
         }
     }
 }
 
-pub fn background(content: &gtk::Box) -> gtk::Overlay {
+pub fn background(content: &gtk::Box, home: &gtk::Box) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     let glow = gtk::DrawingArea::builder()
         .hexpand(true)
@@ -516,14 +518,17 @@ pub fn background(content: &gtk::Box) -> gtk::Overlay {
             draw_glow(cr, w, h);
         }
     });
-    let orbit_area = |live: Rc<std::cell::RefCell<LiveOrbits>>, front: bool| {
-        let area = gtk::DrawingArea::builder()
+    let live_area = || {
+        gtk::DrawingArea::builder()
             .halign(gtk::Align::End)
             .valign(gtk::Align::Center)
             .content_width(LiveOrbits::BOX.0)
             .content_height(LiveOrbits::BOX.1)
             .can_target(false)
-            .build();
+            .build()
+    };
+    let orbit_area = |live: Rc<std::cell::RefCell<LiveOrbits>>, front: bool| {
+        let area = live_area();
         area.set_draw_func(move |_, cr, width, height| {
             live.borrow()
                 .draw(cr, f64::from(width), f64::from(height), front);
@@ -554,18 +559,43 @@ pub fn background(content: &gtk::Box) -> gtk::Overlay {
     // Near halves of the orbits pass in front of the logo (still behind content).
     let front = orbit_area(live.clone(), true);
     overlay.add_overlay(&front);
+    let legend = live_area();
+    legend.set_widget_name("live-legend");
+    let readings = live.clone();
+    legend.set_draw_func(move |_, cr, width, height| {
+        readings
+            .borrow()
+            .draw_legend(cr, f64::from(width), f64::from(height));
+    });
+    // Its text would show through the translucent rows of any other view.
+    legend.set_visible(home.is_mapped());
+    let shown = legend.downgrade();
+    home.connect_map(move |_| {
+        if let Some(legend) = shown.upgrade() {
+            legend.set_visible(true);
+        }
+    });
+    let hidden = legend.downgrade();
+    home.connect_unmap(move |_| {
+        if let Some(legend) = hidden.upgrade() {
+            legend.set_visible(false);
+        }
+    });
+    overlay.add_overlay(&legend);
     // ~20 fps animation; /proc is sampled once a second inside `advance`.
     let weak_glow = glow.downgrade();
     let weak_behind = behind.downgrade();
     let weak_front = front.downgrade();
+    let weak_legend = legend.downgrade();
     let mut last_look = (false, false);
     let mut idle_ticks = 0_u32;
     let weak_logo = logo_picture.map(|logo| logo.downgrade());
     glib::timeout_add_local(Duration::from_millis(50), move || {
-        let (Some(glow), Some(behind), Some(front)) = (
+        let (Some(glow), Some(behind), Some(front), Some(legend)) = (
             weak_glow.upgrade(),
             weak_behind.upgrade(),
             weak_front.upgrade(),
+            weak_legend.upgrade(),
         ) else {
             return glib::ControlFlow::Break;
         };
@@ -590,6 +620,7 @@ pub fn background(content: &gtk::Box) -> gtk::Overlay {
         }
         behind.queue_draw();
         front.queue_draw();
+        legend.queue_draw();
         // The full-window background only redraws when the look changes.
         let stellar = glow.root().is_some_and(|r| r.has_css_class("stellar"));
         let look = (stellar, adw::StyleManager::default().is_dark());

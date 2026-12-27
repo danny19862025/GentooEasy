@@ -48,13 +48,21 @@ fn native_search_and_guided_flows() {
         &gtk::Box::new(gtk::Orientation::Vertical, 0),
         Some("github-release"),
     );
-    ux::software(&page, &win, &tabs);
+    let home = ux::software(&page, &win, &tabs);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&tabs);
+    let background = appearance::background(&content, &home);
+    let legend = descendants(&background)
+        .into_iter()
+        .find(|w| w.widget_name() == "live-legend")
+        .unwrap();
     let overlay = adw::ToastOverlay::new();
-    overlay.set_child(Some(&tabs));
+    overlay.set_child(Some(&background));
     ux::register_toasts(&overlay);
     win.set_child(Some(&overlay));
     win.present();
     pump(Duration::from_millis(300));
+    assert!(legend.is_mapped(), "live readings belong on the home view");
     let shortcuts = descendants(&page)
         .into_iter()
         .find(|w| w.widget_name() == "setup-shortcuts")
@@ -109,6 +117,8 @@ fn native_search_and_guided_flows() {
             .unwrap()
             .emit_clicked();
         assert_eq!(tabs.visible_child_name().as_deref(), Some(target));
+        pump(Duration::from_millis(50));
+        assert!(!legend.is_mapped(), "live readings cover the {target} page");
         tabs.set_visible_child_name("software");
     }
     let widgets = descendants(&page);
@@ -172,6 +182,7 @@ fn native_search_and_guided_flows() {
         .downcast::<adw::ActionRow>()
         .unwrap();
     assert_eq!(row.title(), "gui-terms/ghostty");
+    assert!(!legend.is_mapped(), "live readings cover the results");
     assert!(
         row.subtitle()
             .unwrap()
@@ -193,6 +204,7 @@ fn native_search_and_guided_flows() {
     pump(Duration::from_millis(300));
     assert!(list.first_child().is_none());
     assert_eq!(states.visible_child_name().as_deref(), Some("empty"));
+    assert!(legend.is_mapped());
     let undo = std::rc::Rc::new(std::cell::Cell::new(false));
     let clicked = undo.clone();
     ux::undo_toast("Fish config applied • backup saved", move || {

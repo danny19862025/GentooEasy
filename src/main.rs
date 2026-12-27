@@ -831,11 +831,11 @@ fn build_ui(app: &gtk::Application) {
         .build();
     root.append(&workspace);
     root.append(&title);
-    ux::software(&software, &win, &stack);
+    let home = ux::software(&software, &win, &stack);
     workbench::software_categories(&software);
     stack.set_visible_child_name("software");
 
-    let background = appearance::background(&root);
+    let background = appearance::background(&root, &home);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&background));
     win.set_child(Some(&toasts));

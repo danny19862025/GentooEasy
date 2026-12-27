@@ -263,7 +263,8 @@ fn source_content(name: &str) -> gtk::Box {
     content
 }
 
-pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::Stack) {
+/// Fills the search page and returns the home view shown before a search.
+pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::Stack) -> gtk::Box {
     let entry = gtk::Entry::builder()
         .placeholder_text("Search apps or tasks…   / to focus")
         .hexpand(true)
@@ -363,7 +364,8 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
         .child(&group)
         .build();
     let states = gtk::Stack::builder().vexpand(true).build();
-    states.add_named(&empty(&entry, tabs), Some("empty"));
+    let home = empty(&entry, tabs);
+    states.add_named(&home, Some("empty"));
     states.add_named(&scroll, Some("results"));
     states.set_visible_child_name("empty");
     page.append(&states);
@@ -560,6 +562,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
         }
     });
     window.add_controller(keys);
+    home
 }
 pub fn onboarding(
     parent: &gtk::ApplicationWindow,
