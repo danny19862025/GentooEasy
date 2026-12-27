@@ -18,8 +18,17 @@ if [[ $program == *[!A-Za-z0-9/._@+-]* ]]; then
 fi
 install -Dm644 "$root/assets/gentooeasy.desktop" "$data_home/applications/gentooeasy.desktop"
 sed -i "s|^Exec=.*|Exec=$program|" "$data_home/applications/gentooeasy.desktop"
-install -Dm644 "$root/assets/gentooeasy.svg" "$data_home/icons/hicolor/scalable/apps/gentooeasy.svg"
+icon=$data_home/icons/hicolor/scalable/apps/gentooeasy.svg
+install -Dm644 "$root/assets/gentooeasy.svg" "$icon"
+# A full path also works while the desktop's icon list is out of date.
+if [[ $icon != *[!A-Za-z0-9/._@+-]* ]]; then
+    sed -i "s|^Icon=.*|Icon=$icon|" "$data_home/applications/gentooeasy.desktop"
+fi
 if command -v update-desktop-database >/dev/null; then
     update-desktop-database "$data_home/applications"
+fi
+# Ask a running KDE desktop to drop icons it still holds in memory.
+if command -v dbus-send >/dev/null; then
+    dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
 fi
 printf 'Gentoo Easy is in your app menu. It starts %s\n' "$program"
