@@ -3,7 +3,7 @@
 // The hero tabs swap in real Gentoo Easy screenshots, fading out and back in.
 // Arrow keys move between tabs, matching glass-dashboard's tab list behavior.
 
-const SWAP_MS = 220;
+const SWAP_MS = 260;
 const shot = document.getElementById("shot");
 const tabs = [...document.querySelectorAll(".tabs [role='tab']")];
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -46,7 +46,7 @@ function revealOnScroll() {
   targets.forEach((el) => observer.observe(el));
 }
 
-// Wraps each word of the statement so it lights up as the reader scrolls past.
+// Wraps each word of the statement so it lights up as the reader reaches it.
 function splitStatement(statement) {
   const words = statement.textContent.trim().split(/\s+/);
   statement.setAttribute("aria-label", statement.textContent.trim());
@@ -63,29 +63,44 @@ function splitStatement(statement) {
 }
 
 const clamp01 = (n) => Math.min(Math.max(n, 0), 1);
-const LENS_ZOOM = 1.5;
+const LENS_ZOOM = 1.6;
 
+// How far the pinned hero has zoomed out: 0 while the track's top is at the
+// top of the view, 1 once the track has scrolled by its spare height. Where
+// the hero isn't pinned (phones), the track has no spare height and this is 1.
+function heroZoom(track, hero) {
+  const run = track.offsetHeight - hero.offsetHeight;
+  return run > 1 ? clamp01(-track.getBoundingClientRect().top / run) : 1;
+}
+
+// Places the lens with its centre at (x, y) in the statement's own
+// coordinates, and shifts the enlarged copy so the same point sits under it.
 function placeLens(lens, copy, x, y) {
   const r = lens.offsetWidth / 2;
   lens.style.transform = `translate(${x - r}px, ${y - r}px)`;
   copy.style.transform = `translate(${r - x * LENS_ZOOM}px, ${r - y * LENS_ZOOM}px) scale(${LENS_ZOOM})`;
 }
 
+// The lens sweeps across the lines and down as the statement scrolls past:
+// three passes left to right on a smooth curve (matching glass-dashboard).
 function lensPath(statement, lens, t) {
   const r = lens.offsetWidth / 2;
   const w = statement.offsetWidth;
   const h = statement.offsetHeight;
   return {
-    x: r + Math.max(0, w - 2 * r) * (0.5 - 0.5 * Math.cos(t * Math.PI * 2.5)),
+    x: r + Math.max(0, w - 2 * r) * (0.5 - 0.5 * Math.cos(t * Math.PI * 3)),
     y: r * 0.6 + Math.max(0, h - r * 1.2) * t,
   };
 }
 
-// Scroll-lit pull-quote statement + frosted glass lens sweeping across the words.
-function followStatement() {
+// Scroll position drives three effects: the hero zooming out of the sidebar,
+// the statement filling in word by word, and the lens gliding over it.
+function followScroll() {
+  const track = document.querySelector(".hero-track");
+  const hero = document.querySelector(".hero");
   const statement = document.getElementById("statement");
   const lens = document.getElementById("lens");
-  if (!statement || !lens) return;
+  if (!track || !hero || !statement || !lens) return;
   const copy = lens.querySelector(".lens-copy");
   const words = splitStatement(statement);
   copy.innerHTML = statement.innerHTML;
@@ -98,6 +113,7 @@ function followStatement() {
   const update = () => {
     queued = false;
     const vh = window.innerHeight;
+    hero.style.setProperty("--z", heroZoom(track, hero).toFixed(4));
     const box = statement.getBoundingClientRect();
     const progress = clamp01((vh * 0.85 - box.top) / (vh * 0.5 + box.height * 0.5));
     const lit = Math.round(progress * words.length);
@@ -129,6 +145,11 @@ function followStatement() {
   update();
 }
 
+revealOnScroll();
+if (!reduceMotion.matches) {
+  followScroll();
+}
+
 tabs.forEach((tab, i) => {
   tab.tabIndex = i === 0 ? 0 : -1;
   tab.addEventListener("click", () => show(tab));
@@ -158,8 +179,3 @@ document.querySelectorAll(".copy-btn").forEach((btn) => {
     }
   });
 });
-
-revealOnScroll();
-if (!reduceMotion.matches) {
-  followStatement();
-}
