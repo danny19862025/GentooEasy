@@ -1248,7 +1248,6 @@ h1 em, h2 em {
   color: var(--flame-1);
 }
 .ch[data-s="m"] { color: var(--mute); }
-.ch[data-s="i"] { background: var(--flame-2); color: var(--ink-0); }
 .ch[data-c]::before {
   content: "";
   visibility: visible;
@@ -2005,7 +2004,6 @@ function stepEmbers(dt) {
 /* ============================================================
    FireButton Component
    ============================================================ */
-const listeners = new Set();
 let seedN = 0;
 class FireButton {
   constructor(el) {
@@ -2056,7 +2054,6 @@ class FireButton {
   }
   emit(type, detail) {
     this.el.dispatchEvent(new CustomEvent(type, { bubbles: true, detail }));
-    listeners.forEach((fn) => fn(type, this));
   }
   set(on) {
     on = !!on;
@@ -2100,7 +2097,6 @@ class FireButton {
     if (settings.sound) audio();
     this.pressing = true;
     this.superDone = false;
-    this.downAt = now();
     this.el.classList.add("is-pressing");
     this.holdTimer = setTimeout(() => {
       this.charging = true;
@@ -2112,11 +2108,10 @@ class FireButton {
   up(cancel = false) {
     if (!this.pressing) return;
     clearTimeout(this.holdTimer);
-    const quick = !this.charging && !this.superDone && now() - this.downAt < HOLD_DELAY;
     this.pressing = false;
     this.charging = false;
     this.el.classList.remove("is-pressing", "is-charging");
-    if (quick && !cancel) this.toggle();
+    if (!this.superDone && !cancel) this.toggle();
   }
   bind() {
     const el = this.el;
@@ -2449,7 +2444,7 @@ function splitChars(root) {
           el.setAttribute("aria-hidden", "true");
           el.textContent = ch;
           frag.appendChild(el);
-          out.push({ el, em: !!n.parentElement.closest("em"), space: !ch.trim(), s: null, c: null, g: null });
+          out.push({ el, space: !ch.trim(), s: null, c: null, g: null });
         }
         n.replaceWith(frag);
       } else if (n.nodeType === 1) walk(n);
@@ -2460,7 +2455,7 @@ function splitChars(root) {
 }
 const heads = $$(".live-head").map((el, i) => {
   el.setAttribute("aria-label", el.textContent.replace(/\s+/g, " ").trim());
-  return { el, i, chars: splitChars(el), ems: $$("em", el), t0: null, visible: false, done: false, m: null, tear: null };
+  return { el, i, chars: splitChars(el), ems: $$("em", el), t0: null, visible: false, done: false, m: null };
 });
 function startHead(h, t) {
   if (h.t0 !== null) return;
@@ -2478,12 +2473,6 @@ heads.forEach((h) => {
   headObserver.observe(h.el);
 });
 
-const fx = { decodeAt: -10, flashAt: -10, flashSeed: 0 };
-listeners.add((type) => {
-  if (type === "firebutton:supercharge") fx.decodeAt = now();
-  if (type === "firebutton:change" || type === "firebutton:supercharge") { fx.flashAt = now(); fx.flashSeed++; }
-});
-
 function stepHeads(t) {
   if (REDUCED) {
     heads.forEach((h) => {
@@ -2494,35 +2483,20 @@ function stepHeads(t) {
     });
     return;
   }
-  const charge = buttons.reduce((m, b) => Math.max(m, b.charging ? b.charge : 0), 0);
-  const step = Math.floor(t / 0.11);
   const glyph = (hi, ci) => GLYPHS[Math.floor(hash(hi * 131 + ci, Math.floor(t / 0.045)) * GLYPHS.length)];
   for (const h of heads) {
     if (h.t0 === null || (!h.visible && h.done)) continue;
     const n = h.chars.length, T0 = h.t0, tEnd = T0 + n * CHAR_T, bloom = tEnd + 0.3;
-    const v = charge > 0 ? Math.pow(charge, 2) * 0.72 : 0;
-    const decoding = t - fx.decodeAt < 0.6;
-    const flashing = t - fx.flashAt < 0.12 && t > bloom;
-    const flash = flashing ? { from: Math.floor(hash(fx.flashSeed, h.i + 1) * n), len: 4 + Math.floor(hash(fx.flashSeed, h.i + 7) * 4) } : null;
-    const tear = v > 0.3 ? `${((hash(h.i * 31 + step, 3) - 0.5) * 30 * v).toFixed(1)}px 0` : "";
-    if (tear !== h.tear) { h.tear = tear; h.el.style.translate = tear; }
-
-    const mid = (n - 1) / 2;
     const typing = t >= T0 && t < tEnd;
     const typedTo = Math.floor((t - T0) / CHAR_T);
     const endCaret = t >= tEnd && t < bloom + 0.5 && Math.floor(t / 0.22) % 2 === 0;
-    let busy = typing || t < bloom + n * 0.015 + 0.5 || v > 0 || decoding || flashing;
+    const busy = typing || t < bloom + n * 0.015 + 0.5;
     h.chars.forEach((c, i) => {
       const tc = T0 + i * CHAR_T;
       let st = "", g = "";
       if (t < tc) st = "h";
       else if (!c.space && t < tc + GLYPH_T) { st = "g"; g = glyph(h.i, i); }
       else if (t < bloom + i * 0.015) st = "m";
-      if (st !== "h" && !c.space) {
-        if (v > 0 && hash(h.i * 997 + i, step) < v) { st = "g"; g = glyph(h.i, i); }
-        if (decoding && t < fx.decodeAt + Math.abs(i - mid) * 0.022) { st = "g"; g = glyph(h.i, i); }
-        if (st === "" && flash && !c.em && i >= flash.from && i < flash.from + flash.len) st = "i";
-      }
       const cr = typing && i === typedTo ? "1" : endCaret && i === n - 1 ? "e" : "";
       if (st !== c.s) { c.s = st; if (st) c.el.dataset.s = st; else delete c.el.dataset.s; }
       if (g !== c.g) { c.g = g; if (g) c.el.dataset.g = g; }
