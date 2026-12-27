@@ -1,27 +1,40 @@
-/* Gentoo Easy site. Light frosted lavender-glass ramp anchored to #dcd9eb,
-   deep Gentoo violet-indigo as the single accent, frosted slabs alternating
-   with calm canvas bands. Modeled on glass-dashboard. */
+/* Gentoo Easy site. Dual Gentoo purple palette sampled directly from the user's
+   reference: light lavender canvas (#dcd9eb) alternating with dark Gentoo purple
+   frosted glass slabs (#54487a / #4a406c / #62548f), modeled on glass-dashboard. */
 :root {
+  /* Light lavender canvas & surfaces (band sections) */
   --canvas: #dcd9eb;
   --band: #d4d0e6;
-  --slab: #eae8f5;
-  --slab-hi: #f4f2fb;
-  --tile: rgba(255, 255, 255, 0.52);
-  --hair: rgba(38, 32, 74, 0.12);
-  --hair-strong: rgba(38, 32, 74, 0.22);
-  --rim: rgba(255, 255, 255, 0.78);
-  --shadow-deep: rgba(25, 21, 52, 0.22);
+  --card-light: #e8e5f4;
+  --card-light-hi: #f4f2fb;
+  --hair-light: rgba(48, 39, 78, 0.14);
+  --hair-light-strong: rgba(48, 39, 78, 0.25);
+  --rim-light: rgba(255, 255, 255, 0.82);
 
-  /* 3 calibrated ink roles (WCAG AA/AAA on #dcd9eb and #eae8f5) */
-  --ink: #191726;
-  --ink-2: #3f3b57;
-  --ink-3: #595474;
+  /* Dark Gentoo purple frosted slabs (header, hero, what's inside, safety) */
+  --purple-deep: #3f365e;
+  --purple: #4a406c;
+  --purple-mid: #54487a;
+  --purple-hi: #62548f;
+  --hair-dark: rgba(220, 217, 235, 0.2);
+  --hair-dark-strong: rgba(220, 217, 235, 0.34);
+  --rim-dark: rgba(255, 255, 255, 0.16);
 
-  /* Single Gentoo violet-indigo accent (>= 5.5:1 on canvas, >= 7.6:1 with white ink) */
-  --accent: #5244a8;
-  --accent-hi: #433692;
-  --accent-soft: rgba(82, 68, 168, 0.11);
+  /* Calibrated ink roles on light #dcd9eb canvas (all WCAG AA/AAA) */
+  --ink: #1f1a30;
+  --ink-2: #3b3356;
+  --ink-3: #524872;
+
+  /* Calibrated ink roles on dark #4a406c/#54487a slabs (all WCAG AA/AAA) */
+  --ink-on-dark: #f8f7fc;
+  --ink-on-dark-2: #e2dff0;
+  --ink-on-dark-3: #cfc9e4;
+
+  --accent: #4a406c;
+  --accent-hi: #3f365e;
+  --accent-soft: rgba(74, 64, 108, 0.12);
   --accent-ink: #ffffff;
+  --shadow-deep: rgba(24, 18, 46, 0.34);
 
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --f-display: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
@@ -39,8 +52,9 @@
   --t-h3: clamp(19px, 1.5vw, 22px);
   --t-lead: clamp(17px, 1.3vw, 19px);
 
-  /* Fine grain so frosted slabs read like etched glass rather than flat fills. */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.18 0 0 0 0 0.15 0 0 0 0 0.36 0 0 0 .045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* Fine frosted-glass grain for dark purple slabs and light lavender cards. */
+  --grain-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.24 0 0 0 0 0.19 0 0 0 0 0.42 0 0 0 .045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -70,15 +84,15 @@ p { margin: 0; color: var(--ink-2); }
 code {
   font: 500 0.9em/1.3 var(--f-mono);
   color: var(--ink);
-  background: rgba(82, 68, 168, 0.08);
+  background: rgba(74, 64, 108, 0.11);
   padding: 2px 6px;
   border-radius: 6px;
   white-space: nowrap;
 }
 pre code { background: none; padding: 0; border-radius: 0; white-space: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--purple-hi); outline-offset: 3px; }
 
-/* Header: wordmark, four links, one button in a floating frosted pill. */
+/* Header: floating frosted dark Gentoo purple pill bar. */
 .top {
   position: sticky;
   top: var(--edge);
@@ -89,21 +103,29 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   align-items: center;
   gap: 24px;
   border-radius: 999px;
-  background: rgba(244, 242, 251, 0.78);
+  color: var(--ink-on-dark);
+  background: rgba(74, 64, 108, 0.88);
   backdrop-filter: blur(18px) saturate(1.25);
   -webkit-backdrop-filter: blur(18px) saturate(1.25);
   box-shadow:
-    inset 0 0 0 1px var(--hair),
-    inset 0 1px 0 var(--rim),
-    0 18px 40px -28px var(--shadow-deep);
+    inset 0 0 0 1px var(--hair-dark),
+    inset 0 1px 0 var(--rim-dark),
+    0 18px 40px -26px var(--shadow-deep);
 }
 .top nav { display: flex; gap: 28px; margin-left: auto; font-size: 14px; font-weight: 500; }
-.top nav a, .foot nav a {
+.top nav a {
+  color: var(--ink-on-dark-2);
+  text-decoration: none;
+  transition: color 180ms var(--ease);
+}
+.top nav a:hover { color: var(--ink-on-dark); }
+.top :focus-visible, .slab :focus-visible { outline-color: var(--canvas); }
+.foot nav a {
   color: var(--ink-2);
   text-decoration: none;
   transition: color 180ms var(--ease);
 }
-.top nav a:hover, .foot nav a:hover { color: var(--ink); }
+.foot nav a:hover { color: var(--ink); }
 .mark {
   display: inline-flex;
   align-items: center;
@@ -115,7 +137,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 }
 .mark img { width: 28px; height: 28px; flex: none; }
 
-/* Frosted glass pills: lit upper bevel, crisp hairline rim, tactile elevation. */
+/* Frosted glass pills — default light-canvas style, plus dark-slab variant below. */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -128,18 +150,18 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   cursor: pointer;
   border: 0;
   background:
-    radial-gradient(90% 60% at 50% 115%, rgba(255, 255, 255, 0.75), transparent 70%),
-    linear-gradient(180deg, #faf9fe, #e6e2f4);
+    radial-gradient(90% 60% at 50% 115%, rgba(255, 255, 255, 0.78), transparent 70%),
+    linear-gradient(180deg, #faf9fe, #e4e0f3);
   box-shadow:
-    inset 0 0 0 1px var(--hair-strong),
-    inset 0 1px 0 var(--rim),
+    inset 0 0 0 1px var(--hair-light-strong),
+    inset 0 1px 0 var(--rim-light),
     0 14px 24px -18px var(--shadow-deep);
   transition: transform 220ms var(--ease), background-color 180ms var(--ease), box-shadow 220ms var(--ease);
 }
 .pill:hover {
   transform: translateY(-2px);
   box-shadow:
-    inset 0 0 0 1px rgba(82, 68, 168, 0.36),
+    inset 0 0 0 1px rgba(74, 64, 108, 0.42),
     inset 0 1px 0 #ffffff,
     0 18px 28px -18px var(--shadow-deep);
 }
@@ -157,35 +179,78 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 .pill-accent {
   color: var(--accent-ink);
   background:
-    radial-gradient(90% 60% at 50% 120%, rgba(255, 255, 255, 0.24), transparent 70%),
-    linear-gradient(180deg, #6253ba, var(--accent));
+    radial-gradient(90% 60% at 50% 120%, rgba(255, 255, 255, 0.22), transparent 70%),
+    linear-gradient(180deg, var(--purple-hi), var(--purple));
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.24),
-    inset 0 -8px 14px -10px rgba(22, 16, 60, 0.45),
-    0 18px 28px -18px rgba(48, 37, 118, 0.55);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 -8px 14px -10px rgba(22, 16, 48, 0.5),
+    0 18px 28px -18px rgba(34, 26, 68, 0.58);
 }
 .pill-accent:hover {
   background:
     radial-gradient(90% 60% at 50% 120%, rgba(255, 255, 255, 0.28), transparent 70%),
-    linear-gradient(180deg, #5647ad, var(--accent-hi));
+    linear-gradient(180deg, #594b85, var(--purple-deep));
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
-    inset 0 -8px 14px -10px rgba(22, 16, 60, 0.5),
-    0 20px 32px -16px rgba(48, 37, 118, 0.65);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+    inset 0 -8px 14px -10px rgba(22, 16, 48, 0.55),
+    0 20px 32px -16px rgba(34, 26, 68, 0.65);
 }
 .pill-small { padding: 11px 18px; font-size: 14px; }
 
-/* Slabs are the frosted glass surfaces; bands are the #dcd9eb canvas between them. */
+/* Dark Gentoo purple frosted slabs alternating with light #dcd9eb bands. */
 .slab {
   margin: var(--edge);
   border-radius: var(--r-slab);
-  background: var(--grain), linear-gradient(160deg, var(--slab-hi), var(--slab) 58%);
+  color: var(--ink-on-dark);
+  background: var(--grain-dark), linear-gradient(158deg, var(--purple-hi), var(--purple) 56%, var(--purple-deep) 100%);
   box-shadow:
-    inset 0 0 0 1px var(--hair),
-    inset 0 1px 0 var(--rim),
-    0 24px 56px -44px var(--shadow-deep);
+    inset 0 0 0 1px var(--hair-dark),
+    inset 0 1px 0 var(--rim-dark),
+    0 32px 64px -44px var(--shadow-deep);
   padding: var(--sec) var(--gut);
 }
+.slab h1, .slab h2, .slab h3 { color: var(--ink-on-dark); }
+.slab p { color: var(--ink-on-dark-2); }
+.slab code {
+  color: var(--ink-on-dark);
+  background: rgba(220, 217, 235, 0.16);
+}
+.slab .pill {
+  color: var(--ink-on-dark);
+  background:
+    radial-gradient(90% 60% at 50% 120%, rgba(220, 217, 235, 0.22), transparent 70%),
+    linear-gradient(180deg, #62548f, #504575);
+  box-shadow:
+    inset 0 0 0 1px var(--hair-dark-strong),
+    inset 0 10px 14px -12px rgba(0, 0, 0, 0.35),
+    0 16px 28px -20px rgba(15, 11, 30, 0.75);
+}
+.slab .pill:hover {
+  box-shadow:
+    inset 0 0 0 1px rgba(220, 217, 235, 0.5),
+    inset 0 10px 14px -12px rgba(0, 0, 0, 0.35),
+    0 20px 32px -20px rgba(15, 11, 30, 0.85);
+}
+.top .pill-accent, .slab .pill-accent {
+  color: var(--ink);
+  background:
+    radial-gradient(90% 60% at 50% 120%, rgba(255, 255, 255, 0.72), transparent 70%),
+    linear-gradient(180deg, #efedf8, var(--canvas));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.65),
+    inset 0 -8px 14px -10px rgba(56, 46, 94, 0.28),
+    0 16px 26px -18px rgba(15, 11, 30, 0.7);
+}
+.top .pill-accent:hover, .slab .pill-accent:hover {
+  background:
+    radial-gradient(90% 60% at 50% 120%, rgba(255, 255, 255, 0.85), transparent 70%),
+    linear-gradient(180deg, #f8f7fc, #e4e1f2);
+  box-shadow:
+    inset 0 0 0 1px #ffffff,
+    inset 0 -8px 14px -10px rgba(56, 46, 94, 0.28),
+    0 20px 30px -16px rgba(15, 11, 30, 0.8);
+}
+
 .band {
   max-width: var(--max);
   margin: 0 auto;
@@ -224,15 +289,15 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   padding: 6px 12px;
   border-radius: 999px;
   font-size: 13px;
-  color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.42);
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
+  color: var(--ink-on-dark-2);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px var(--hair-dark-strong);
 }
 .chips li::before {
   content: "";
   width: 9px;
   height: 5px;
-  border: solid var(--accent);
+  border: solid var(--canvas);
   border-width: 0 0 1.8px 1.8px;
   transform: translateY(-2px) rotate(-45deg);
 }
@@ -253,10 +318,10 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   overflow: hidden;
   background: #0d121c;
   box-shadow:
-    0 0 0 1px var(--hair-strong),
+    0 0 0 1px var(--hair-dark-strong),
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 36px 70px -36px rgba(18, 15, 42, 0.46),
-    0 12px 24px -16px rgba(18, 15, 42, 0.24);
+    0 40px 80px -36px rgba(15, 11, 30, 0.72),
+    0 12px 24px -16px rgba(15, 11, 30, 0.5);
 }
 .shot-frame img {
   width: 100%;
@@ -271,7 +336,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   align-items: center;
   gap: 10px;
 }
-.tabs-label { font-size: 13px; color: var(--ink-3); }
+.tabs-label { font-size: 13px; color: var(--ink-on-dark-3); }
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -283,24 +348,24 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   padding: 8px 14px;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.4);
-  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink-on-dark-2);
   font: 500 13px/1 var(--f-text);
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px var(--hair);
+  box-shadow: inset 0 0 0 1px var(--hair-dark);
   transition: background-color 180ms var(--ease), color 180ms var(--ease), box-shadow 180ms var(--ease);
 }
 .tabs button:hover {
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
+  color: var(--ink-on-dark);
+  box-shadow: inset 0 0 0 1px var(--hair-dark-strong);
 }
 .tabs button[aria-selected="true"] {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--canvas);
+  color: var(--ink);
   box-shadow: none;
 }
 
-/* Pull-quote statement band with frosted magnifying glass lens. */
+/* Pull-quote statement band on light #dcd9eb canvas with frosted magnifying lens. */
 .statement {
   font: 400 clamp(30px, 4.2vw, 60px)/1.16 var(--f-display);
   letter-spacing: -0.025em;
@@ -320,11 +385,11 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   background: #e6e3f3;
   will-change: transform;
   box-shadow:
-    inset 0 0 0 1px rgba(82, 68, 168, 0.28),
+    inset 0 0 0 1px rgba(74, 64, 108, 0.34),
     inset 0 -20px 28px -18px rgba(255, 255, 255, 0.85),
-    inset 0 14px 24px -16px rgba(32, 26, 70, 0.22),
-    0 28px 48px -22px rgba(25, 20, 58, 0.32),
-    0 10px 18px -12px rgba(25, 20, 58, 0.18);
+    inset 0 14px 24px -16px rgba(32, 26, 70, 0.24),
+    0 28px 48px -22px rgba(32, 24, 64, 0.34),
+    0 10px 18px -12px rgba(32, 24, 64, 0.2);
 }
 .lens::after {
   content: "";
@@ -344,7 +409,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 .statement .word { color: var(--ink); opacity: 0.24; transition: opacity 260ms var(--ease); }
 .statement .word.lit { opacity: 1; }
 
-/* What's inside: asymmetric bento tiles inside a frosted slab. */
+/* What's inside: asymmetric bento tiles inside a dark Gentoo purple frosted slab. */
 .inside h2 { max-width: var(--max); margin: 0 auto clamp(36px, 5vw, 56px); }
 .tiles {
   max-width: var(--max);
@@ -360,8 +425,8 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   align-items: flex-start;
   padding: 28px;
   border-radius: var(--r-card);
-  background: var(--tile);
-  box-shadow: inset 0 0 0 1px var(--hair), inset 0 1px 0 var(--rim);
+  background: rgba(36, 29, 58, 0.44);
+  box-shadow: inset 0 0 0 1px var(--hair-dark), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .tile p { flex: 1; }
 .tile-lead {
@@ -374,7 +439,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 }
 .tile-lead img {
   border-radius: 20px;
-  box-shadow: 0 0 0 1px var(--hair-strong), 0 26px 52px -30px rgba(18, 15, 42, 0.42);
+  box-shadow: 0 0 0 1px var(--hair-dark-strong), 0 28px 56px -30px rgba(10, 8, 22, 0.72);
 }
 .tile-lead > div {
   display: flex;
@@ -395,7 +460,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 }
 .tile-wide h3 { flex: none; width: 170px; }
 
-/* Side-by-side feature bands with real screenshots */
+/* Side-by-side feature bands on light #dcd9eb canvas */
 .layouts {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
@@ -406,9 +471,9 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
 .layouts-shot {
   border-radius: 24px;
   box-shadow:
-    0 0 0 1px var(--hair-strong),
-    0 34px 66px -38px rgba(18, 15, 42, 0.46),
-    0 12px 24px -16px rgba(18, 15, 42, 0.2);
+    0 0 0 1px var(--hair-light-strong),
+    0 34px 66px -36px rgba(28, 22, 56, 0.44),
+    0 12px 24px -16px rgba(28, 22, 56, 0.22);
 }
 .motion { grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); padding-top: 0; }
 .facts {
@@ -417,12 +482,12 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   padding: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--hair-strong);
+  border-top: 1px solid var(--hair-light-strong);
 }
-.facts li { padding: 14px 0; border-bottom: 1px solid var(--hair-strong); color: var(--ink-2); }
+.facts li { padding: 14px 0; border-bottom: 1px solid var(--hair-light-strong); color: var(--ink-2); }
 .facts strong { color: var(--ink); font-weight: 600; }
 
-/* Safety & transparency ledger slab (mirrors Glass #privacy). */
+/* Safety & transparency ledger slab (dark Gentoo purple frosted glass). */
 .privacy {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -437,16 +502,18 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   gap: 16px;
   padding: 20px 24px;
   border-radius: 18px;
-  background: var(--tile);
-  box-shadow: inset 0 0 0 1px var(--hair), inset 0 1px 0 var(--rim);
+  background: rgba(36, 29, 58, 0.44);
+  box-shadow: inset 0 0 0 1px var(--hair-dark), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-.ledger dt { font: 500 17px/1.4 var(--f-display); color: var(--ink); }
-.ledger dd { margin: 0; color: var(--ink-2); }
+.ledger dt { font: 500 17px/1.4 var(--f-display); color: var(--ink-on-dark); }
+.ledger dd { margin: 0; color: var(--ink-on-dark-2); }
 .note { font-size: 14px; color: var(--ink-3); }
+.note a { color: var(--purple); text-underline-offset: 3px; font-weight: 500; }
+.slab .note { color: var(--ink-on-dark-3); }
+.slab .note a { color: var(--ink-on-dark); text-decoration: underline; text-underline-offset: 3px; }
 .privacy .note { grid-column: 2; }
-.note a { color: var(--accent); text-underline-offset: 3px; font-weight: 500; }
 
-/* Install: 3 method cards + 3 numbered steps with animated top rule. */
+/* Install: frosted lavender cards with dark Gentoo purple accents on #dcd9eb canvas. */
 .install h2 { margin-bottom: clamp(34px, 4vw, 52px); }
 .platform-grid {
   display: grid;
@@ -460,8 +527,11 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   gap: 15px;
   padding: 24px;
   border-radius: var(--r-card);
-  background: var(--grain), linear-gradient(160deg, var(--slab-hi), var(--slab) 60%);
-  box-shadow: inset 0 0 0 1px var(--hair), inset 0 1px 0 var(--rim);
+  background: var(--grain-light), linear-gradient(160deg, var(--card-light-hi), var(--card-light) 62%);
+  box-shadow:
+    inset 0 0 0 1px var(--hair-light-strong),
+    inset 0 1px 0 var(--rim-light),
+    0 20px 44px -34px var(--shadow-deep);
 }
 .platform-head { display: flex; align-items: center; gap: 14px; }
 .platform-icon {
@@ -470,8 +540,8 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   border-radius: 11px;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent-hi);
+  background: var(--purple);
+  color: var(--ink-on-dark);
   flex: none;
 }
 .platform-icon svg {
@@ -498,8 +568,8 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   padding: 3px 9px;
   border-radius: 999px;
   font: 500 12px/1.2 var(--f-text);
-  color: var(--accent-hi);
-  background: var(--accent-soft);
+  color: var(--ink-on-dark);
+  background: var(--purple-mid);
 }
 .cmd-box {
   display: flex;
@@ -508,7 +578,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   padding: 12px 14px;
   border-radius: 14px;
   background: #ffffff;
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
+  box-shadow: inset 0 0 0 1px var(--hair-light-strong);
 }
 .cmd-box pre {
   margin: 0;
@@ -525,12 +595,12 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   border-radius: 999px;
   cursor: pointer;
   background: var(--accent-soft);
-  color: var(--accent-hi);
+  color: var(--purple);
   font: 500 12px/1 var(--f-text);
-  box-shadow: inset 0 0 0 1px rgba(82, 68, 168, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(74, 64, 108, 0.26);
   transition: background-color 180ms var(--ease), color 180ms var(--ease);
 }
-.copy-btn:hover { background: var(--accent); color: var(--accent-ink); }
+.copy-btn:hover { background: var(--purple); color: var(--accent-ink); }
 
 .steps {
   list-style: none;
@@ -552,11 +622,11 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   position: absolute;
   inset: 0 0 auto;
   height: 1px;
-  background: var(--hair-strong);
+  background: var(--hair-light-strong);
   transform-origin: left;
 }
 .steps div { display: flex; flex-direction: column; gap: 8px; }
-.steps p a { color: var(--accent); text-underline-offset: 3px; font-weight: 500; }
+.steps p a { color: var(--purple); text-underline-offset: 3px; font-weight: 500; }
 .step-n {
   flex: none;
   width: 32px;
@@ -566,9 +636,8 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   border-radius: 50%;
   font: 500 14px/1 var(--f-display);
   font-variant-numeric: tabular-nums;
-  color: var(--accent-hi);
-  background: rgba(255, 255, 255, 0.5);
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
+  color: var(--ink-on-dark);
+  background: var(--purple);
 }
 
 /* Support band */
@@ -591,7 +660,7 @@ pre code { background: none; padding: 0; border-radius: 0; white-space: inherit;
   flex-wrap: wrap;
   align-items: center;
   gap: 16px 32px;
-  border-top: 1px solid var(--hair-strong);
+  border-top: 1px solid var(--hair-light-strong);
   font-size: 14px;
 }
 .foot p { color: var(--ink-3); max-width: 52ch; }
