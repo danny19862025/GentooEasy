@@ -1,6 +1,6 @@
 # Install from GitHub
 
-The **Install from GitHub** page opens beside **Hyprland** on the Software home screen and installs published releases independently of the existing GitHub PKGBUILD search/build workflow.
+The **Install from GitHub** page opens beside **Hyprland** on the Software home screen and installs published releases independently of the GitHub source in Search, which adds overlays.
 
 1. Paste a public HTTPS GitHub repository URL. An optional `.git` suffix or trailing slash is accepted. Credentials, query strings, fragments, encoded paths and paths below the repository are rejected.
 2. **Inspect Repository** reads repository metadata and GitHub's latest stable release endpoint. Drafts and prereleases are excluded; no older or prerelease fallback is chosen automatically.
@@ -32,7 +32,7 @@ An advisory lock serializes release installations/removals. Failures clean stagi
 - `src/github_release/mod.rs`: GTK4/libadwaita page and JSON-lines event handling, reusing the existing process adapter.
 - `scripts/github-release.py`: embedded standard-library backend for repository inspection, planning, download/checksum verification, safe extraction, tracking and removal.
 - `tests/github_release_smoke.py`: mocked metadata/download fixtures and temporary-home install/removal integration tests; never launches downloaded code or accesses the network.
-- `src/main.rs`: navigation registration. CI, release workflow and PKGBUILD register the fixture suite.
+- `src/main.rs`: navigation registration. CI runs the fixture suite.
 
 Run `python tests/github_release_smoke.py`, `cargo test --offline github_release::`, `cargo clippy --offline -- -D warnings`, and `cargo build --release --offline`. Live GitHub downloads and desktop-menu behavior should also be checked on a disposable graphical Linux session before release.
 

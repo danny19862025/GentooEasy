@@ -739,7 +739,8 @@ fn distro_logos() -> Vec<String> {
         .collect();
     names.dedup();
     // Familiar logos first.
-    const POPULAR: [&str; 12] = [
+    const POPULAR: [&str; 13] = [
+        "Gentoo",
         "Arch",
         "CachyOS",
         "EndeavourOS",

@@ -357,13 +357,16 @@ def parse_plan(text):
     if 'gui-wm/hyprland' in text and not packages:
         problems.append('Hyprland is not in Gentoo or GURU. It needs an overlay that provides it, such as hyproverlay.')
     for pattern, message in [
-        (r'resulting in a slot conflict', 'Two packages need different versions of the same thing. Updating your whole system first often fixes this.'),
         (r'cannot be\s*\n?\s*\*?\s*installed at the same time', 'Some of these packages cannot be installed together.'),
         (r'there are no ebuilds to satisfy', 'A required package is missing from your repositories. Refresh them and try again.'),
         (r'there are no ebuilds built with USE flags to satisfy', 'Portage could not find a set of features that works for every package.'),
         (r'have been masked', 'A required package is blocked and Portage found no way around it.')]:
         if re.search(pattern, text):
             problems.append(message)
+    if 'resulting in a slot conflict' in text:
+        names = re.findall(r'^([a-z0-9-]+/[\w+-]+):\S+$', text.split('resulting in a slot conflict', 1)[1], re.M)
+        problems.append(f"Two versions of {', '.join(dict.fromkeys(names)) or 'the same package'} are needed at once. "
+                        'Update your system and try again. If you chose several packages, try them one at a time.')
     size = SIZE.search(text)
     return {'packages': packages, 'changes': changes, 'reasons': reasons, 'problems': list(dict.fromkeys(problems)),
             'download': size.group(1).strip() if size else '0 KiB'}
@@ -541,6 +544,8 @@ def explain(changes, reasons=None):
         lines += ['', title, '  ' + text]
         for entry in entries:
             reason = (reasons or {}).get(entry, '')
+            if reason.endswith('(argument)'):
+                reason = 'the package you chose'
             lines.append('    ' + entry + (f'   ({reason})' if reason else ''))
     return '\n'.join(lines).strip()
 

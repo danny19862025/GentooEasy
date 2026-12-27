@@ -26,7 +26,7 @@ For local/custom apps, include their project folders, `.local/bin`, desktop laun
 
 Backups are private ZIP files (mode 0600) with a dated manifest, SHA-256 checksums, `home/` file contents, restore instructions and a standalone Python helper. Empty folders and ordinary file permissions are retained. Overlapping selections are deduplicated. Linked selections are rejected; nested links and special files are skipped and counted. Limits: 20 GiB and 200,000 entries. Files changing during copy abort the backup. Close apps before capture. The ZIP can contain credentials and is not encrypted; store it privately.
 
-**Verify & unpack backup…** checks a snapshot and extracts into a new, uniquely named folder inside your chosen destination. Existing live files stay untouched. Review `home/` before copying desired files into your home. On another Arch computer, review and run `bash /path/to/unpacked/my-system.sh` to reinstall packaged apps and restore managed configs using the installer's rollback backups. Custom programs may require rebuilding or their original dependencies.
+**Verify & unpack backup…** checks a snapshot and extracts into a new, uniquely named folder inside your chosen destination. Existing live files stay untouched. Review `home/` before copying desired files into your home. On another Gentoo computer, review and run `bash /path/to/unpacked/my-system.sh` to reinstall packaged apps and restore managed configs using the installer's rollback backups. Custom programs may require rebuilding or their original dependencies.
 
 Without Gentoo Easy, extract only `restore-snapshot.py` from the ZIP, review it, then run:
 

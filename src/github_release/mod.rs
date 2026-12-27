@@ -1,4 +1,4 @@
-//! Published release installation is separate from the existing PKGBUILD workflow.
+//! Published release installation is separate from the overlay search.
 use crate::*;
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};

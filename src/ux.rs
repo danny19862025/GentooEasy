@@ -118,6 +118,17 @@ fn empty(entry: &gtk::Entry, tabs: &gtk::Stack) -> gtk::Box {
     body.append(&setups);
     body
 }
+/// Exact names first, then Gentoo, overlays, Flatpak and GitHub.
+pub(crate) fn result_rank(package: &Package, query: &str) -> (bool, usize) {
+    let source = ["Gentoo", "Overlay", "Flatpak", "GitHub"]
+        .iter()
+        .position(|name| *name == package.source)
+        .unwrap_or(4);
+    let name = package.name.rsplit('/').next().unwrap_or_default();
+    let exact = source < 3 && name.eq_ignore_ascii_case(query.trim());
+    (!exact, source)
+}
+
 /// Shared result renderer keeps source-specific actions consistent with keyboard activation.
 pub(super) fn result_row(
     p: Package,
@@ -178,7 +189,7 @@ pub(super) fn result_row(
         row.add_suffix(&permissions);
     }
     if matches!(p.source.as_str(), "Gentoo" | "Overlay") {
-        let features = gtk::Button::from_icon_name("preferences-other-symbolic");
+        let features = gtk::Button::with_label("Features");
         features.set_tooltip_text(Some("Choose optional features (USE flags)"));
         features.set_valign(gtk::Align::Center);
         let name = format!("{}::{}", p.name, p.remote);
@@ -426,6 +437,7 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
         drop(tx);
         let mut total = 0usize;
         let mut shown = 0usize;
+        let mut ranks = Vec::new();
         let mut failures = Vec::new();
         let l = l.clone();
         let s = s.clone();
@@ -471,9 +483,13 @@ pub fn software(page: &gtk::Box, window: &gtk::ApplicationWindow, tabs: &gtk::St
             ));
             for p in packages.into_iter().take(150usize.saturating_sub(shown)) {
                 shown += 1;
+                // Sources answer in any order, so each result goes to its own place.
+                let rank = result_rank(&p, &query);
+                let at = ranks.partition_point(|other| *other <= rank);
+                ranks.insert(at, rank);
                 let (row, button) = result_row(p, &queue, &queue_run, &s);
-                actions.borrow_mut().push(button);
-                l.append(&row);
+                actions.borrow_mut().insert(at, button);
+                l.insert(&row, at as i32);
             }
             if remaining == 0 {
                 search_history::record(&query, &history, &entry);

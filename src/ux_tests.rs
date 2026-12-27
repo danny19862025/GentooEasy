@@ -525,3 +525,137 @@ fn native_search_and_guided_flows() {
     }
     win.close();
 }
+
+/// Pictures of the real app with this computer's own packages. Only reads and previews.
+#[test]
+#[ignore = "set GENTOOEASY_TOUR to a folder; needs a Gentoo desktop"]
+fn app_tour() {
+    let folder = std::path::PathBuf::from(std::env::var_os("GENTOOEASY_TOUR").unwrap());
+    let save = |window: &gtk::Window, name: &str| {
+        let paintable = gtk::WidgetPaintable::new(Some(window));
+        // A window has nothing to copy until its first frame is drawn.
+        let node = (0..40)
+            .find_map(|_| {
+                let snapshot = gtk::Snapshot::new();
+                paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+                let node = snapshot.to_node();
+                if node.is_none() {
+                    pump(Duration::from_millis(100));
+                }
+                node
+            })
+            .expect("the window was never drawn");
+        let renderer = window.renderer().unwrap();
+        renderer
+            .render_texture(node, None)
+            .save_to_png(folder.join(format!("{name}.png")))
+            .unwrap();
+    };
+    adw::init().unwrap();
+    let app = gtk::Application::builder()
+        .application_id("io.github.gentooeasy.Tour")
+        .build();
+    app.register(None::<&gtk::gio::Cancellable>).unwrap();
+    build_ui(&app);
+    pump(Duration::from_millis(2500));
+    let window = app
+        .windows()
+        .into_iter()
+        .find(|w| w.is::<gtk::ApplicationWindow>())
+        .unwrap();
+    window.set_default_size(1240, 860);
+    pump(Duration::from_millis(500));
+    save(&window, "home");
+    let widgets = descendants(&window);
+    let entry = widgets
+        .iter()
+        .find(|w| w.widget_name() == "software-search")
+        .unwrap()
+        .clone()
+        .downcast::<gtk::Entry>()
+        .unwrap();
+    entry.set_text("mpv");
+    pump(Duration::from_millis(6000));
+    save(&window, "search");
+    let open = |name: &str| {
+        gtk::Window::list_toplevels()
+            .into_iter()
+            .find(|w| w.widget_name() == name && w.is_visible())
+            .unwrap()
+            .downcast::<gtk::Window>()
+            .unwrap()
+    };
+    portage::flags_window("media-video/mpv");
+    pump(Duration::from_millis(3000));
+    let features = open("package-features");
+    save(&features, "features");
+    features.close();
+    portage::install_window(vec![Package {
+        name: "app-misc/cliphist".into(),
+        version: String::new(),
+        description: String::new(),
+        source: "Overlay".into(),
+        remote: "guru".into(),
+        installed: false,
+        state: String::new(),
+    }]);
+    pump(Duration::from_millis(12000));
+    let preview = open("install-preview");
+    save(&preview, "preview");
+    preview.close();
+    let tabs = widgets
+        .iter()
+        .find(|w| w.widget_name() == "gentooeasy-tabs")
+        .unwrap()
+        .clone()
+        .downcast::<gtk::Stack>()
+        .unwrap();
+    let pages = tabs.pages();
+    for index in 0..pages.n_items() {
+        let name = pages
+            .item(index)
+            .and_downcast::<gtk::StackPage>()
+            .and_then(|page| page.name())
+            .unwrap();
+        tabs.set_visible_child_name(&name);
+        pump(Duration::from_millis(if name == "installed" {
+            3500
+        } else {
+            700
+        }));
+        save(&window, &format!("page-{index:02}-{name}"));
+    }
+    window.close();
+}
+
+#[test]
+fn exact_names_lead_and_github_comes_last() {
+    let package = |name: &str, source: &str| Package {
+        name: name.into(),
+        version: String::new(),
+        description: String::new(),
+        source: source.into(),
+        remote: String::new(),
+        installed: false,
+        state: String::new(),
+    };
+    let mut found = [
+        package("someone/mpv", "GitHub"),
+        package("media-sound/mpvc", "Overlay"),
+        package("media-libs/mpvqt", "Gentoo"),
+        package("media-video/mpv", "Gentoo"),
+        package("MPV", "Flatpak"),
+    ];
+    found.sort_by_key(|p| ux::result_rank(p, "mpv"));
+    let names: Vec<_> = found.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "media-video/mpv",
+            "MPV",
+            "media-libs/mpvqt",
+            "media-sound/mpvc",
+            "someone/mpv"
+        ]
+    );
+}

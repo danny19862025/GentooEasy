@@ -85,7 +85,7 @@ class Plans(unittest.TestCase):
         self.assertEqual(plan['changes'], {'package.accept_keywords': ['=app-misc/cliphist-0.7.0 ~amd64']})
         self.assertEqual(plan['download'], '1715 KiB')
         self.assertEqual(plan['problems'], [])
-        self.assertIn('required by app-misc/cliphist', p.explain(plan['changes'], plan['reasons']))
+        self.assertIn('(the package you chose)', p.explain(plan['changes'], plan['reasons']))
 
     def test_blockers_and_masks_are_reported(self):
         plan = p.parse_plan(CONFLICT)
@@ -111,6 +111,19 @@ class Plans(unittest.TestCase):
         p.pretend(['a/b'], lambda args, **_: calls.append(args) or OVERLAY)
         for option in ['--ask=n', '--quiet=n', '--color=n', '--pretend']:
             self.assertIn(option, calls[0])
+
+    def test_slot_conflict_names_the_package(self):
+        text = """!!! Multiple package instances within a single package slot have been pulled
+!!! into the dependency graph, resulting in a slot conflict:
+
+dev-libs/boost:0
+
+  (dev-libs/boost-1.91.0-r3-1:0/1.91.0::gentoo, installed) USE="icu"
+    dev-libs/boost:0/1.91.0= required by (media-gfx/hugin-2026.0.0:0/0::gentoo, installed)
+"""
+        problems = p.parse_plan(text)['problems']
+        self.assertEqual(len(problems), 1)
+        self.assertIn('Two versions of dev-libs/boost are needed', problems[0])
 
     def test_silent_failure_becomes_a_problem(self):
         plan = p.pretend(['a/b'], lambda *_a, **_k: "emerge: there are no ebuilds to satisfy \"a/b\".")

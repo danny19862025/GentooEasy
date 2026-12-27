@@ -234,7 +234,7 @@ fn creator(body: &gtk::Box, status: &gtk::Label, report: &gtk::TextView) {
         });
         body.append(&button);
     }
-    body.append(&crate::label("Custom Selection — nothing selected by default. Official packages only; review dependency/download/installed sizes before approval. Flatpak alternatives are available in Software Centre.", "subtitle"));
+    body.append(&crate::label("Custom Selection — nothing selected by default. These come from your Gentoo package lists. Review the plan before you approve it. Flatpak alternatives are available in Software Centre.", "subtitle"));
     for (_, check) in &choices {
         body.append(check);
     }

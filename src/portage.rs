@@ -175,6 +175,7 @@ pub(crate) fn show_plan(area: &gtk::Box, plan: &Value) {
                 "Built on this computer"
             })
             .build();
+        row.add_css_class("search-result");
         row.add_suffix(&gtk::Label::new(Some(text(&package["action"]))));
         rows.append(&row);
     }
@@ -310,6 +311,7 @@ fn flag_row(flag: &Value, choices: &Choices, save: &gtk::Button) -> adw::ActionR
         .use_markup(false)
         .subtitle(&note)
         .build();
+    row.add_css_class("search-result");
     row.set_subtitle_lines(4);
     row.set_widget_name(&format!("{name} {note}").to_lowercase());
     let switch = gtk::Switch::builder()

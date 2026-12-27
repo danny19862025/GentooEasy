@@ -2,7 +2,7 @@
 
 Click the **✨ Ask AI** tab at the top, next to **Snapshots & backups…**, then choose ChatGPT, Gemini or Claude from Provider. Choose **Add a ChatGPT account…**, click **Continue with ChatGPT**, and complete OpenAI login and consent in your system browser. Return to Gentoo Easy, select one of the models available to your account, type a question, check the send-consent box, and click **Send**. On later launches, choose your saved account and click **Load models**. Continue with ChatGPT reconnects the selected registration; the Add account option starts a separate registration. Account labels include a registration suffix to distinguish workspaces with the same email.
 
-The ChatGPT option uses ChatGPT-plan authorization, not an API key. Eligibility, models and allowance are controlled by OpenAI; a successful login does not guarantee plan-use permission. If OpenAI declines access, Gentoo Easy shows the error and does not fall back to API billing or copy Codex/ChatGPT credentials. This feature requires Python 3 and `python-cryptography`; the latter is an optional Arch package dependency and is not installed automatically.
+The ChatGPT option uses ChatGPT-plan authorization, not an API key. Eligibility, models and allowance are controlled by OpenAI; a successful login does not guarantee plan-use permission. If OpenAI declines access, Gentoo Easy shows the error and does not fall back to API billing or copy Codex/ChatGPT credentials. This feature requires Python 3 and `dev-python/cryptography`; the latter is optional and is not installed automatically.
 
 ## Gemini and Claude
 

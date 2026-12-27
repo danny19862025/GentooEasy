@@ -15,7 +15,7 @@
     "separator",
     {
       "type": "custom",
-      "format": "\u001b[90m┌───────────────────  ARCH LINUX  🐧  Desktop  Environment ────────────────────┐"
+      "format": "\u001b[90m┌─────────────────  GENTOO LINUX  🐧  Desktop  Environment ────────────────────┐"
     },
     {
       "type": "custom",
