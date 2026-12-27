@@ -13,14 +13,14 @@ import struct
 import subprocess
 import sys
 import termios
-
-TERMINAL_LOG = None
 import tempfile
 import time
 
+TERMINAL_LOG = None
+
 
 class OperationError(Exception):
-    pass
+    code = None  # Exit status, when a command failed.
 
 
 def run(args, cancel=None, timeout=45, accepted=(0,), interactive=False, merge=False):
@@ -93,7 +93,9 @@ def run_terminal(args, accepted):
                 log.flush()
         child.wait()
         if child.returncode not in accepted:
-            raise OperationError(f'{args[0]} failed (exit {child.returncode}); review terminal output and View Logs')
+            error = OperationError(f'{args[0]} failed (exit {child.returncode}); review terminal output and View Logs')
+            error.code = child.returncode
+            raise error
         return ''
 
 
@@ -191,6 +193,8 @@ def package_managers(text):
     names = {'emerge', 'ebuild', 'emaint', 'eclean', 'dispatch-conf', 'etc-update', 'packagekitd'}
     found = set()
     for line in text.splitlines():
+        if '--pretend' in line.split():
+            continue  # Previews change nothing, and this app runs them itself.
         for word in line.split()[:3]:
             if word.startswith('-'):
                 continue
@@ -199,12 +203,15 @@ def package_managers(text):
     return found
 
 
-def preflight(free=None, runner=run):
+def preflight(free=None, runner=run, building=True):
+    """Cleaning up passes building=False: it must work on a full disk."""
     if not shutil.which('emerge'):
         raise OperationError('Portage was not found. Gentoo Easy needs a Gentoo system.')
     active = package_managers(runner(['ps', '-eo', 'args=']))
     if active:
         raise OperationError('Another package tool is running (' + ', '.join(sorted(active)) + '). Wait for it to finish.')
+    if not building:
+        return 'Ready'
     if free is None:
         folders = [path for path in ['/', '/var/tmp', '/var/cache/distfiles'] if Path(path).is_dir()]
         free = min(shutil.disk_usage(path).free for path in folders)

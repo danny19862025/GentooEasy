@@ -607,7 +607,7 @@ def dispatch(request, interactive=False):
                     raise Error('Invalid Flatpak remote')
                 if shutil.disk_usage(Path.home()).free < 2 * 1024**3:
                     raise Error('Less than 2 GiB free in home; inspect storage before installing')
-                run(['flatpak', 'install', '--user', '--', remote, package], interactive=True)
+                portage_easy.flatpak_install(remote, package)
             else:
                 scope = request.get('scope')
                 if scope not in {'--user', '--system'}:

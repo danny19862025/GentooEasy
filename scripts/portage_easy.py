@@ -16,6 +16,12 @@ import xml.etree.ElementTree as ElementTree
 import management as core
 
 Error = core.OperationError
+
+
+class Declined(Error):
+    """The user answered no to Portage's own question."""
+
+
 CP = r'[A-Za-z0-9_][A-Za-z0-9+_.-]*/[A-Za-z0-9_][A-Za-z0-9+_-]*'
 REPO = r'[A-Za-z0-9_][A-Za-z0-9_-]*'
 ATOM = re.compile(rf'{CP}(?:::{REPO})?')
@@ -39,8 +45,10 @@ def atom(value, exact=False):
 
 
 def atoms(values, exact=False):
-    if not isinstance(values, list) or not values or len(values) > 200:
+    if not isinstance(values, list) or not values:
         raise Error('Choose at least one package')
+    if len(values) > 200:
+        raise Error('Choose 200 packages or fewer at a time')
     return list(dict.fromkeys(atom(value, exact) for value in values))
 
 
@@ -53,7 +61,7 @@ def databases():
     return portage, trees['porttree'].dbapi, trees['vartree'].dbapi
 
 
-# ── Search ──────────────────────────────────────────────────────────────────
+# Search
 
 def cache_dir():
     path = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'gentooeasy'
@@ -226,7 +234,7 @@ def search(request):
     return {'total': total, 'packages': rows}
 
 
-# ── Installed software ──────────────────────────────────────────────────────
+# Installed software
 
 def installed_packages(everything=False):
     portage, _, tree = databases()
@@ -249,7 +257,7 @@ def installed_packages(everything=False):
     return rows
 
 
-# ── USE flags ───────────────────────────────────────────────────────────────
+# USE flags
 
 def flag_descriptions(name, repositories):
     """General descriptions, then more specific ones from the package itself."""
@@ -306,7 +314,7 @@ def flags(request):
     return {'package': name, 'repo': repo, 'version': portage.versions.cpv_getversion(best), 'installed': bool(present), 'flags': rows}
 
 
-# ── Previews ────────────────────────────────────────────────────────────────
+# Previews
 
 ROW = re.compile(r'^\[(ebuild|binary|blocks|uninstall)\s*([^\]]*)\]\s+(\S+)')
 SIZE = re.compile(r'Size of downloads: ([\d,. ]+ ?\w+)')
@@ -412,7 +420,7 @@ def unused(runner=None):
     return parse_cleanup(runner(['emerge', '--ask=n', '--color=n', '--quiet=n', '--pretend', '--depclean'], timeout=600, accepted=(0, 1), merge=True))
 
 
-# ── News and configuration files ────────────────────────────────────────────
+# News and configuration files
 
 def news():
     return ('Gentoo news tells you about changes that need your attention. Unread items: '
@@ -420,13 +428,14 @@ def news():
             + '\n\n' + core.optional(['eselect', '--colour=no', 'news', 'list']))
 
 
-def config_updates(folders=None):
+def config_updates(folders=None, unreadable=None):
+    """Files waiting for review; folders only root can read are added to `unreadable`."""
     if folders is None:
         _, tree, _ = databases()
         folders = shlex.split(tree.settings.get('CONFIG_PROTECT', '/etc'))
     found = []
     for folder in folders:
-        for root, _, names in os.walk(folder, onerror=lambda _: None):
+        for root, _, names in os.walk(folder, onerror=lambda error: unreadable is not None and unreadable.append(error.filename)):
             for name in names:
                 match = re.fullmatch(r'\._cfg\d{4}_(.+)', name)
                 if match:
@@ -435,14 +444,17 @@ def config_updates(folders=None):
 
 
 def config_report():
-    waiting = config_updates()
+    unreadable = []
+    waiting = config_updates(unreadable=unreadable)
+    hidden = (f'\n\n{len(unreadable)} folders can only be read by an administrator and were not checked. '
+              'Review config files checks them too.') if unreadable else ''
     if not waiting:
-        return 'No configuration files are waiting for review.'
+        return 'No configuration files are waiting for review.' + hidden
     return ('Updates brought new versions of these configuration files. Your own versions are still in use.\n\n'
-            + '\n'.join(waiting) + '\n\nChoose Review config files to compare them and pick what to keep.')
+            + '\n'.join(waiting) + '\n\nChoose Review config files to compare them and pick what to keep.' + hidden)
 
 
-# ── Settings in /etc/portage ────────────────────────────────────────────────
+# Settings in /etc/portage
 
 BEGIN, END = '# BEGIN Gentoo Easy', '# END Gentoo Easy'
 
@@ -493,17 +505,22 @@ for kind, lines in changes.items():
     body = merge(kind, old, lines)
     before = before.rstrip('\n')
     new = (before + '\n' if before else '') + '\n'.join([BEGIN, *body, END]) + (after if after.strip() else '\n')
-    fd, temporary = tempfile.mkstemp(prefix='.gentoo-easy-', dir=base)
-    with os.fdopen(fd, 'w') as stream:
-        os.fchmod(stream.fileno(), 0o644)
-        if target.exists():
-            info = target.stat()
-            os.fchown(stream.fileno(), info.st_uid, info.st_gid)
-            os.fchmod(stream.fileno(), info.st_mode & 0o7777)
-        stream.write(new)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(temporary, target)
+    # Beside the target, so replacing also works when package.use links to another disk.
+    fd, temporary = tempfile.mkstemp(prefix='.gentoo-easy-', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            if target.exists():
+                info = target.stat()
+                os.fchown(stream.fileno(), info.st_uid, info.st_gid)
+                os.fchmod(stream.fileno(), info.st_mode & 0o7777)
+            stream.write(new)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        os.unlink(temporary)
+        raise
     print('Saved:', target)
 '''
 BACKUPS = '/var/backups/gentoo-easy'
@@ -550,7 +567,7 @@ def explain(changes, reasons=None):
     return '\n'.join(lines).strip()
 
 
-# ── Terminal operations ─────────────────────────────────────────────────────
+# Terminal operations
 
 def say(text=''):
     print(text, flush=True)
@@ -582,7 +599,27 @@ def prepare(arguments):
 
 
 def emerge(*arguments, prefix=('sudo',)):
-    core.run([*prefix, 'emerge', '--ask', '--verbose', *arguments], interactive=True)
+    try:
+        core.run([*prefix, 'emerge', '--ask', '--verbose', *arguments], interactive=True)
+    except Error as error:
+        if error.code in (130, -2):  # Portage's status for "No" and Ctrl+C.
+            raise Declined('Stopped in Portage. See the messages above for anything that had already finished.') from error
+        raise
+
+
+def check_space():
+    note = core.preflight()
+    if note != 'Ready':
+        say(note + '\n')
+
+
+def flatpak_install(remote, app):
+    """Install for this account if it has the source, otherwise for the whole computer."""
+    for scope in ('--user', '--system'):
+        if remote in core.run(['flatpak', 'remotes', scope, '--columns=name']).split():
+            core.run(['flatpak', 'install', scope, '--', remote, app], interactive=True)
+            return
+    raise Error(f'The Flatpak source {remote} is not set up. Run Setup Gentoo Easy first.')
 
 
 def install(request):
@@ -594,26 +631,29 @@ def install(request):
         if not all(isinstance(app.get(k), str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', app[k]) for k in ('id', 'remote')):
             raise Error('Invalid Flatpak application')
     if names:
-        core.preflight()
+        check_space()
         plan = prepare(['--noreplace', *names])
         if plan['packages']:
             built = sum(not p['binary'] for p in plan['packages'])
             say(f"{len(plan['packages'])} packages: {len(plan['packages']) - built} ready-made, {built} built on this computer. Building can take a while.\n")
         emerge('--noreplace', *names)
     for app in apps:
-        core.run(['flatpak', 'install', '--user', '--', app['remote'], app['id']], interactive=True)
+        flatpak_install(app['remote'], app['id'])
     waiting = config_updates() if names else []
     return 'Finished.' + (f' {len(waiting)} configuration files are waiting for review in System Updates.' if waiting else '')
 
 
 def remove(request):
     name = atom(request.get('package')).split('::')[0]
-    core.preflight()
+    core.preflight(building=False)
     say('Portage only removes a package when nothing else needs it.\n')
     emerge('--depclean', name)
+    # Portage reports success even when it keeps a package that is still needed.
+    if name in core.installed_names():
+        raise Error(f'{name} is still installed. Other software needs it, as shown above.')
     if request.get('clean') is True:
         say('\nLooking for packages that nothing needs any more…')
-        clean({'packages': unused()})
+        say(clean({'packages': unused()}))
     return 'Finished. Settings in your home folder were kept.'
 
 
@@ -622,7 +662,7 @@ def clean(request):
     if names == []:
         return 'Nothing is unused.'
     names = atoms(names, exact=True)
-    core.preflight()
+    core.preflight(building=False)
     still = set(unused())
     changed = [name for name in names if name not in still]
     if changed:
@@ -648,7 +688,7 @@ def set_flags(request):
         return 'Saved. The choices apply when you install the package.'
     if not agree('\nRebuild the package now so the choices take effect?'):
         return 'Saved. The choices apply the next time the package is rebuilt or updated.'
-    core.preflight()
+    check_space()
     prepare(['--oneshot', '--changed-use', name])
     emerge('--oneshot', '--changed-use', name)
     return 'Finished.'
@@ -659,7 +699,7 @@ def sync():
 
 
 def update(request):
-    core.preflight()
+    check_space()
     provider = request.get('snapshot', 'none')
     if provider not in {'none', 'snapper', 'timeshift'}:
         raise Error('Invalid snapshot provider')
@@ -677,7 +717,10 @@ def update(request):
     plan = prepare(WORLD)
     if plan['packages']:
         emerge(*WORLD)
-        core.run(['sudo', 'emerge', '--ask', '@preserved-rebuild'], interactive=True)
+        try:
+            emerge('@preserved-rebuild')
+        except Declined:
+            say('Skipped. Run the update again later to rebuild programs that still use old libraries.')
     else:
         say('Everything is up to date.')
     waiting = config_updates()
@@ -689,7 +732,8 @@ def update(request):
 
 
 def review_configs():
-    if not config_updates():
+    unreadable = []
+    if not config_updates(unreadable=unreadable) and not unreadable:
         return 'No configuration files are waiting for review.'
     say('For each file you see the differences. Press u to use the new version, z to keep yours, or q to stop.\n')
     core.run(['sudo', 'dispatch-conf'], interactive=True)
@@ -697,7 +741,7 @@ def review_configs():
 
 
 def clean_downloads(_request=None):
-    core.preflight()
+    core.preflight(building=False)
     core.run(['eclean', '--pretend', 'distfiles'], interactive=True)
     if not agree('\nDelete the old source downloads listed above?'):
         raise Error('Stopped. Nothing was deleted.')
@@ -732,9 +776,11 @@ def add_overlay(request):
         root = Path(folder) / 'overlay'
         try:
             name = (root / 'profiles/repo_name').read_text().strip()
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raise Error('This repository is not a Gentoo overlay') from error
-        packages = sorted({f'{path.parent.parent.name}/{path.parent.name}' for path in root.glob('*/*/*.ebuild')})
+        # Folder names come from strangers: show only real package names, never control characters.
+        found = {f'{path.parent.parent.name}/{path.parent.name}' for path in root.glob('*/*/*.ebuild')}
+        packages = sorted(package for package in found if ATOM.fullmatch(package))
     if not re.fullmatch(REPO, name) or name == 'gentoo':
         raise Error('This overlay has an unusable name')
     if name in known:

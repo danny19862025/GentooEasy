@@ -215,8 +215,13 @@ pub fn install_window(packages: Vec<Package>) {
     if !apps.is_empty() {
         body.append(&wrapped(
             &format!(
-                "{} Flatpak apps are installed after the Gentoo packages.",
-                apps.len()
+                "After the Gentoo packages, Flatpak installs: {}",
+                others
+                    .iter()
+                    .filter(|p| p.source == "Flatpak")
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             "subtitle",
         ));
@@ -431,6 +436,10 @@ pub fn flags_window(name: &str) {
                     "Advanced: languages, Python versions, processor and graphics options",
                 ));
                 more.set_child(Some(&special));
+                let group = more.clone();
+                search.connect_search_changed(move |entry| {
+                    group.set_expanded(!entry.text().is_empty());
+                });
                 area.append(&more);
             }
             done.set_text(&if flags.is_empty() {

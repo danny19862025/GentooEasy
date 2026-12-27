@@ -80,6 +80,8 @@ class ManagementTests(unittest.TestCase):
             with self.assertRaisesRegex(m.OperationError, name):
                 m.preflight(10**12, running(line))
         self.assertEqual(m.preflight(10**12, running('nano --view emerge.log')), 'Ready')
+        self.assertEqual(m.preflight(10**12, running('/usr/bin/python3.14 /usr/bin/emerge --ask=n --pretend a/b')), 'Ready')
+        self.assertEqual(m.preflight(10, running('x'), building=False), 'Ready', 'A full disk must not stop cleaning up')
         with self.assertRaisesRegex(m.OperationError, '2 GiB'):
             m.preflight(10, running('x'))
         self.assertIn('may not fit', m.preflight(5 * 1024**3, running('x')))

@@ -249,7 +249,7 @@ fn launch_terminal(args: &[String], terminals: &[&str]) -> Result<(), String> {
         }
     }
     Err(format!(
-        "No terminal could open.\n\n{}\n\nTry launching Gentoo Easy from your desktop terminal: ~/.local/bin/gentooeasy. Search again to retry installation.",
+        "No terminal could open.\n\n{}\n\nTry starting gentooeasy from a terminal window, then search again to retry.",
         errors.join("\n")
     ))
 }

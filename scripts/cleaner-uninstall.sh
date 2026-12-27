@@ -6,6 +6,7 @@ printf '\n\n'
 code=$?
 if (( code == 0 )); then
     printf '\nUninstall command completed. Reopen AppCleaner to refresh installed applications.\n'
+    [[ $* != *emerge* ]] || printf 'If Portage listed no packages to remove, other software still needs this one and it was kept.\n'
 else
     printf '\nUninstall command stopped (exit %s). Review the messages above.\n' "$code"
 fi

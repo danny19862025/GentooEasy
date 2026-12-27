@@ -71,6 +71,12 @@ pub fn render(
                 "Remote {name} is not portable. Export requires HTTPS remotes."
             ));
         }
+        // The bare repository address carries no signing key; Flathub's setup file does.
+        let url = if url.trim_end_matches('/') == "https://dl.flathub.org/repo" {
+            "https://dl.flathub.org/repo/flathub.flatpakrepo"
+        } else {
+            url
+        };
         script.push_str(&format!(
             "{}flatpak remote-add {scope} --if-not-exists -- {} {}\n",
             if scope == "--system" { "sudo " } else { "" },
@@ -225,7 +231,7 @@ mod tests {
             "",
         )
         .unwrap();
-        assert!(script.contains("flathub"));
+        assert!(script.contains("flathub.flatpakrepo"));
         assert!(!script.contains("debug-origin"));
     }
     #[test]

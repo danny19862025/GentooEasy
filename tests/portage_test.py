@@ -238,12 +238,12 @@ class Approval(unittest.TestCase):
     def test_settings_are_saved_then_planned_again_before_installing(self):
         plans = [finished({'package.use': ['a/c x']}), finished()]
         with patch.object(p, 'pretend', side_effect=plans), patch.object(core, 'preflight'), patch.object(p, 'config_updates', return_value=[]), \
-                patch.object(core, 'run', return_value='') as run, patch('builtins.input', return_value='y'), patch.object(p, 'say'):
+                patch.object(core, 'run', return_value='flathub') as run, patch('builtins.input', return_value='y'), patch.object(p, 'say'):
             p.install({'packages': ['a/b::guru'], 'flatpaks': [{'id': 'org.example.App', 'remote': 'flathub'}]})
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(commands[0][:4], ['sudo', '/usr/bin/python3', '-I', '-c'])
         self.assertEqual(commands[1], ['sudo', 'emerge', '--ask', '--verbose', '--noreplace', 'a/b::guru'])
-        self.assertEqual(commands[2], ['flatpak', 'install', '--user', '--', 'flathub', 'org.example.App'])
+        self.assertEqual(commands[-1], ['flatpak', 'install', '--user', '--', 'flathub', 'org.example.App'])
 
     def test_problems_stop_before_installing(self):
         broken = {**finished(), 'problems': ['Conflict.']}
@@ -269,7 +269,62 @@ class Approval(unittest.TestCase):
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ['sudo', 'emaint', 'sync', '--auto'],
             ['sudo', 'emerge', '--ask', '--verbose', '--update', '--deep', '--newuse', '@world'],
-            ['sudo', 'emerge', '--ask', '@preserved-rebuild']])
+            ['sudo', 'emerge', '--ask', '--verbose', '@preserved-rebuild']])
+
+    def test_saying_no_to_portage_is_not_reported_as_a_failure(self):
+        def answer(code):
+            error = p.Error(f'sudo failed (exit {code})')
+            error.code = code
+            return error
+        with patch.object(core, 'run', side_effect=answer(130)), self.assertRaisesRegex(p.Declined, 'Stopped in Portage'):
+            p.emerge('a/b')
+        with patch.object(core, 'run', side_effect=answer(1)), self.assertRaisesRegex(p.Error, 'exit 1') as caught:
+            p.emerge('a/b')
+        self.assertNotIsInstance(caught.exception, p.Declined)
+
+    def test_skipping_the_rebuild_still_reviews_config_files(self):
+        with patch.object(core, 'preflight', return_value='Ready'), patch.object(p, 'sync'), patch.object(core, 'optional', return_value='0'), \
+                patch.object(p, 'pretend', return_value=finished()), patch.object(p, 'emerge', side_effect=[None, p.Declined('no')]), \
+                patch.object(p, 'config_updates', return_value=['/etc/app.conf']), patch.object(p, 'agree', return_value=True), \
+                patch.object(p, 'review_configs') as review, patch.object(p, 'say'):
+            p.update({})
+        review.assert_called_once_with()
+
+    def test_removal_is_only_finished_when_the_package_is_gone(self):
+        with patch.object(core, 'preflight') as preflight, patch.object(p, 'emerge'), patch.object(p, 'say'):
+            with patch.object(core, 'installed_names', return_value=['a/b']), self.assertRaisesRegex(p.Error, 'still installed'):
+                p.remove({'package': 'a/b'})
+            with patch.object(core, 'installed_names', return_value=['a/c']):
+                self.assertIn('Finished', p.remove({'package': 'a/b'}))
+        preflight.assert_called_with(building=False)
+
+    def test_flatpak_uses_the_installation_that_has_the_source(self):
+        def remotes(where):
+            return lambda args, **_: 'flathub\n' if args[1:3] == ['remotes', where] else ''
+        for where in ('--user', '--system'):
+            with self.subTest(where=where), patch.object(core, 'run', side_effect=remotes(where)) as run:
+                p.flatpak_install('flathub', 'org.example.App')
+                self.assertEqual(run.call_args.args[0], ['flatpak', 'install', where, '--', 'flathub', 'org.example.App'])
+        with patch.object(core, 'run', return_value='other'), self.assertRaisesRegex(p.Error, 'not set up'):
+            p.flatpak_install('flathub', 'org.example.App')
+
+    def test_overlay_listing_hides_unsafe_folder_names(self):
+        fake = types.SimpleNamespace(settings=types.SimpleNamespace(repositories=[]))
+        shown = []
+        def clone(args, **_):
+            root = Path(args[-1])
+            (root / 'profiles').mkdir(parents=True)
+            (root / 'profiles/repo_name').write_text('sample\n')
+            for name in ['tool', 'bad\x1b[2Jname']:
+                (root / 'app-misc' / name).mkdir(parents=True)
+                (root / 'app-misc' / name / 'x-1.ebuild').touch()
+        with patch.object(p.shutil, 'which', return_value='/usr/bin/git'), patch.object(p, 'databases', return_value=(None, fake, None)), \
+                patch.object(p.Path, 'exists', return_value=True), patch.object(core, 'run', side_effect=clone), \
+                patch('builtins.input', return_value='no'), patch.object(p, 'say', side_effect=shown.append):
+            with self.assertRaisesRegex(p.Error, 'No overlay was added'):
+                p.add_overlay({'url': 'https://github.com/a/b'})
+        self.assertIn('app-misc/tool', ''.join(shown))
+        self.assertNotIn('\x1b', ''.join(shown))
 
     def test_overlay_sources_are_limited(self):
         fake = types.SimpleNamespace(settings=types.SimpleNamespace(repositories=[]))
@@ -313,6 +368,17 @@ class Searching(unittest.TestCase):
             for name in ['sub/._cfg0000_app.conf', 'sub/._cfg0001_app.conf', 'sub/app.conf']:
                 (Path(folder) / name).touch()
             self.assertEqual(p.config_updates([folder]), [folder + '/sub/app.conf'])
+
+    def test_unreadable_config_folders_are_mentioned(self):
+        def walk(folder, onerror):
+            onerror(PermissionError(13, 'Permission denied', folder + '/private'))
+            return []
+        with patch.object(p.os, 'walk', side_effect=walk):
+            hidden = []
+            self.assertEqual(p.config_updates(['/etc'], hidden), [])
+        self.assertEqual(hidden, ['/etc/private'])
+        with patch.object(p, 'config_updates', side_effect=lambda unreadable: unreadable.append('/etc/private') or []):
+            self.assertIn('were not checked', p.config_report())
 
 
 try:

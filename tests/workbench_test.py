@@ -245,7 +245,7 @@ class WorkbenchTests(unittest.TestCase):
             runner.assert_not_called()
 
     def test_removal_and_optional_cleanup(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(core, 'preflight'), patch.object(core, 'run', return_value='') as runner, patch.object(portage_easy, 'say'), patch.object(portage_easy, 'unused', return_value=['=a/b-1']) as unused:
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'XDG_RUNTIME_DIR': folder}), patch.object(w.os, 'geteuid', return_value=1000), patch.object(core, 'preflight'), patch.object(core, 'installed_names', return_value=[]), patch.object(core, 'run', return_value='') as runner, patch.object(portage_easy, 'say'), patch.object(portage_easy, 'unused', return_value=['=a/b-1']) as unused:
             w.dispatch({'action': 'portage-remove', 'package': 'media-gfx/gimp', 'clean': False}, True)
             runner.assert_called_once_with(['sudo', 'emerge', '--ask', '--verbose', '--depclean', 'media-gfx/gimp'], interactive=True)
             unused.assert_not_called()
