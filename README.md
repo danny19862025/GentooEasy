@@ -69,4 +69,4 @@ Your settings stay in `~/.config/gentooeasy`.
 
 ## Licence
 
-[MIT](LICENSE). Gentoo is a trademark of the Gentoo Foundation, Inc. The Gentoo Easy logo is original artwork.
+[MIT](LICENSE). Gentoo is a trademark of the Gentoo Foundation, Inc. The app logo is a redrawn version of the Gentoo logo, which belongs to the Gentoo Foundation and is not covered by the MIT licence.
