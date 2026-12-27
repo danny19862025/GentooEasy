@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="113 20 320 320" fill="none">
+  <title>Smooth Gentoo-style logo</title>
+  <desc>A slate logo with a lavender, pink and blue bevel, a transparent center opening, and shaded vector depth. Recreated with cubic Bézier paths; no raster images.</desc>
+  <defs>
+    <linearGradient id="depth" x1="143" y1="132" x2="405" y2="308" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#414858"/>
+      <stop offset=".55" stop-color="#424959"/>
+      <stop offset="1" stop-color="#363e4f"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="139" y1="255" x2="389" y2="113" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#94c7ee"/>
+      <stop offset=".38" stop-color="#b6b2ea"/>
+      <stop offset=".72" stop-color="#c3a4e9"/>
+      <stop offset="1" stop-color="#d89be2"/>
+    </linearGradient>
+    <linearGradient id="face" x1="187" y1="46" x2="347" y2="285" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#444b5b"/>
+      <stop offset="1" stop-color="#424959"/>
+    </linearGradient>
+    <linearGradient id="innerRim" x1="239" y1="85" x2="298" y2="139" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bda6f1"/>
+      <stop offset="1" stop-color="#b9a6f2"/>
+    </linearGradient>
+    <mask id="opening" maskUnits="userSpaceOnUse" x="0" y="0" width="551" height="362">
+      <path fill="white" d="M0 0H551V362H0Z"/>
+      <path fill="black" d="M255 125C263 121 278 124 286 132C276 135 261 131 255 125Z"/>
+    </mask>
+  </defs>
+  <g mask="url(#opening)">
+    <!-- Lower silhouette supplies the shallow extruded edge. -->
+    <path fill="url(#depth)" d="M133 114C137 80 180 36 226 27C254 20 274 25 300 40C343 65 390 104 415 139C425 153 430 173 420 192C400 229 329 281 269 313C233 332 194 345 166 334C144 326 127 307 126 285C123 256 146 230 173 207L199 184C173 172 143 158 135 139C132 132 131 123 133 114Z"/>
+    <!-- Continuous smooth outer bevel. -->
+    <path fill="url(#rim)" stroke="#53596d" stroke-width="1" stroke-linejoin="round" d="M138 105C148 75 184 41 224 29C255 19 277 29 302 43C347 70 391 108 413 141C422 154 423 161 415 175C391 209 332 256 272 288C236 308 196 319 171 314C149 310 134 296 132 278C128 255 147 233 173 209L213 174C185 161 151 145 140 128C134 120 135 113 138 105Z"/>
+    <!-- Slate face, with the bevel visible around its perimeter. -->
+    <path fill="url(#face)" d="M147 104C157 76 190 46 226 36C253 28 273 35 296 48C338 72 381 110 399 140C405 151 405 157 399 166C375 197 321 243 264 272C230 290 197 302 173 299C156 297 145 285 144 270C141 252 156 234 180 213L222 175C229 169 229 166 223 163C197 152 164 137 151 124C144 118 144 112 147 104Z"/>
+    <!-- Inset bevel and the shaded wall inside the opening. -->
+    <path fill="url(#innerRim)" d="M238 96C243 80 254 77 269 81C286 85 302 97 309 110C316 124 305 137 289 141C274 145 253 137 241 125C233 117 235 106 238 96Z"/>
+    <path fill="#424959" d="M254 104C259 94 272 98 282 103C292 109 298 117 295 123C293 127 290 130 286 132C278 124 263 121 255 125C250 119 251 111 254 104Z"/>
+  </g>
+</svg>
