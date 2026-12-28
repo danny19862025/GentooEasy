@@ -17,7 +17,7 @@ A beginner-friendly desktop app for finding, installing and looking after softwa
 
 **This is an unofficial app. It is not made or endorsed by the Gentoo Foundation.**
 
-**This is an early version.** Searching and previews have been tested on a real Gentoo system. Real installs, updates, removals and changes to `/etc/portage` have not been tested yet. Try it on a test computer or virtual machine first, and read each preview before you say yes. Please [report problems](https://github.com/danny19862025/GentooEasy/issues).
+**Tested on a real Gentoo system.** Searching, previews and real installs all work. Read each preview before you say yes. Please [report problems](https://github.com/danny19862025/GentooEasy/issues).
 
 ## Screenshots
 
